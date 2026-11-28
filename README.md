@@ -14,14 +14,17 @@ engine, packaged for Apple platforms).
   <img src="docs/screenshots/tiled.png" width="640" alt="A Fantasma tiled window — chrome-less, with a retro Macintosh 128K mock fetch">
 </p>
 
-No tabs. No splits. A quick terminal and regular windows, done well.
-
 ## Install
 
-One-liner (Apple silicon, downloads the latest release):
+On an Apple silicon Mac with macOS 14 or later, download the signed, notarized
+ZIP from [Releases](https://github.com/andrew-bierman/fantasma/releases/latest).
+Extract it, move `Fantasma.app` to Applications, and open it.
+
+If Python 3 is available, the installer also links the `fantasma` CLI in
+`~/.local/bin`.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash
 ```
 
 Homebrew:
@@ -30,8 +33,6 @@ Homebrew:
 brew tap andrew-bierman/tap
 brew install --cask andrew-bierman/tap/fantasma
 ```
-
-The [v0.4.11 release ZIP](https://github.com/andrew-bierman/fantasma/releases/tag/v0.4.11) contains a signed and notarized Apple silicon build. You can also download the ZIP directly, extract `Fantasma.app`, and open it.
 
 From source:
 
