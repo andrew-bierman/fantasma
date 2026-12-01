@@ -59,7 +59,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.isOpaque = false
         window.backgroundColor = .clear
         window.hasShadow = true
-        window.isMovableByWindowBackground = true
         window.contentMinSize = OverlayGeometry.minimumSize
 
         attachSurface(to: window, frame: NSRect(origin: .zero, size: frame.size))
@@ -548,19 +547,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.layer?.cornerRadius = cornerRadius
         container.layer?.masksToBounds = true
         container.autoresizingMask = [.width, .height]
-        surface.terminalView.frame = frame
+        let terminalHeight = max(0, frame.height - OverlayDragBar.height)
+        surface.terminalView.frame = NSRect(x: 0, y: 0, width: frame.width, height: terminalHeight)
         surface.terminalView.autoresizingMask = [.width, .height]
         container.addSubview(surface.terminalView)
+        let dragBar = OverlayDragBar(
+            frame: NSRect(x: 0, y: terminalHeight, width: frame.width, height: OverlayDragBar.height)
+        )
+        dragBar.autoresizingMask = [.width, .minYMargin]
+        container.addSubview(dragBar)
         window.contentView = container
 
         let edgeResizer = EdgeResizeControllerView(frame: frame)
         edgeResizer.translatesAutoresizingMaskIntoConstraints = false
-        surface.terminalView.addSubview(edgeResizer)
+        container.addSubview(edgeResizer)
         NSLayoutConstraint.activate([
-            edgeResizer.topAnchor.constraint(equalTo: surface.terminalView.topAnchor),
-            edgeResizer.bottomAnchor.constraint(equalTo: surface.terminalView.bottomAnchor),
-            edgeResizer.leadingAnchor.constraint(equalTo: surface.terminalView.leadingAnchor),
-            edgeResizer.trailingAnchor.constraint(equalTo: surface.terminalView.trailingAnchor),
+            edgeResizer.topAnchor.constraint(equalTo: container.topAnchor),
+            edgeResizer.bottomAnchor.constraint(equalTo: container.bottomAnchor),
+            edgeResizer.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+            edgeResizer.trailingAnchor.constraint(equalTo: container.trailingAnchor),
         ])
 
         self.surface = surface
@@ -568,7 +573,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // its engine search thread, so every mount starts with a fresh,
         // closed bar bound to the new surface.
         let findBar = FindBarController(surface: surface)
-        findBar.attach(to: container)
+        findBar.attach(to: surface.terminalView)
         self.findBar = findBar
     }
 

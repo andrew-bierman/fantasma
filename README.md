@@ -86,7 +86,10 @@ fantasma +reload-config     # re-read the config file
 ```
 
 **Keys**: ⌘W dismiss/close · ⌘Q quit · ⌘F find · ⌘= / ⌘- / ⌘0 font zoom ·
-⌘, opens the config · ⌘-drag moves the float · drag the 8px edges to resize.
+⌘, opens the config.
+
+Drag the grip at the top to move the float, or hold ⌘ and drag within the
+terminal. Drag the outer edges to resize.
 
 ## Configuration
 
