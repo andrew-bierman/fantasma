@@ -1,7 +1,30 @@
+import AppKit
 import XCTest
 @testable import Fantasma
 
 final class OverlayGeometryTests: XCTestCase {
+    @MainActor
+    func testDragGripMovesWithoutModifierAndLeavesOuterEdgeForResizing() async throws {
+        let frame = NSRect(x: 0, y: 0, width: 560, height: 360)
+        let window = DragRecordingWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let container = NSView(frame: frame)
+        window.contentView = container
+        let bar = OverlayDragBar(frame: NSRect(x: 0, y: 338, width: 560, height: 22))
+        let resize = EdgeResizeControllerView(frame: frame)
+        container.addSubview(bar)
+        container.addSubview(resize)
+
+        let grip = NSPoint(x: 280, y: 347)
+        XCTAssertTrue(container.hitTest(grip) === bar)
+        XCTAssertTrue(container.hitTest(NSPoint(x: 280, y: 358)) === resize)
+        let event = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: grip, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        container.hitTest(grip)?.mouseDown(with: event)
+        XCTAssertTrue(window.receivedDrag)
+    }
+
     func testDefaultFrameCentersHorizontallyWithTopInset() {
         let visible = NSRect(x: 0, y: 0, width: 1728, height: 1117)
         let frame = OverlayGeometry.frame(for: visible)
@@ -93,5 +116,14 @@ final class OverlayGeometryTests: XCTestCase {
         )
         XCTAssertEqual(window.frame.height, 740)
         XCTAssertEqual(window.frame.maxY, 100 + 620, accuracy: 0.5)
+    }
+}
+
+@MainActor
+private final class DragRecordingWindow: NSWindow {
+    var receivedDrag = false
+
+    override func performDrag(with event: NSEvent) {
+        receivedDrag = true
     }
 }
