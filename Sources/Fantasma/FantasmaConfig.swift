@@ -33,15 +33,15 @@ enum FantasmaConfigLoader {
     static let ghosttyPath = "~/.config/ghostty/config"
 
     /// Expands the tilde-prefixed default path and creates the file with a
-    /// commented template when absent, so Settings… always has a target.
-    static func ensureDefaultFile() -> String {
+    /// commented template when absent so Finder can reveal it.
+    static func ensureDefaultFile() throws -> URL {
         let resolved = (defaultPath as NSString).expandingTildeInPath
         if !FileManager.default.fileExists(atPath: resolved) {
-            try? FileManager.default.createDirectory(
+            try FileManager.default.createDirectory(
                 atPath: (resolved as NSString).deletingLastPathComponent,
                 withIntermediateDirectories: true
             )
-            try? """
+            try """
             # fantasma configuration
             # theme = Dracula          # any bundled catalog name
             # font_size = 13
@@ -50,19 +50,51 @@ enum FantasmaConfigLoader {
             # copy_on_select = true
             # normal_title_bar = true  # false hides normal windows' title bar
             # menu_bar_icon = true      # false hides Fantasma's menu bar icon
-            # float_width = 960
-            # float_height = 620
+            # float_width = 560
+            # float_height = 360
             # float_x = 200            # omitted: centered horizontally
             # float_y = 110            # omitted: 110pt from the top
             # link_url = true          # false: links still render but cmd-click never opens
             # remember_frame = true    # false: float always places from config/defaults
             """.write(toFile: resolved, atomically: true, encoding: .utf8)
         }
-        return resolved
+        return URL(fileURLWithPath: resolved)
     }
 
     static func load(path: String? = nil, ghosttyPath: String? = nil) -> FantasmaConfig {
         loadWithStatus(path: path, ghosttyPath: ghosttyPath).config
+    }
+
+    static func saveSettings(_ changes: [String: String], path: String = defaultPath) throws {
+        guard !changes.isEmpty else { return }
+        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath()
+        let text: String
+        do {
+            text = try String(contentsOf: url, encoding: .utf8)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            text = ""
+        }
+        var lines = (text as NSString).components(separatedBy: "\n")
+        for (key, value) in changes.sorted(by: { $0.key < $1.key }) {
+            let matches = lines.indices.filter { index in
+                let line = lines[index].trimmingCharacters(in: .whitespaces)
+                guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
+                return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == keyNormalize(key)
+            }
+            if value.isEmpty {
+                for index in matches.reversed() { lines.remove(at: index) }
+            } else if let last = matches.last {
+                // Keep earlier assignments and preserve the file's line endings.
+                let ending = lines[last].hasSuffix("\r") ? "\r" : ""
+                lines[last] = "\(key) = \(value)\(ending)"
+            } else {
+                let ending = text.contains("\r\n") ? "\r" : ""
+                if lines.last != "" { lines.append("") }
+                lines.insert("\(key) = \(value)\(ending)", at: lines.count - 1)
+            }
+        }
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Load plus a primary-config readability signal. `primaryReadable` is
@@ -117,7 +149,7 @@ enum FantasmaConfigLoader {
     /// directives that take no value or multi-token values we don't model
     /// still parse as strings; unknown keys are dropped at resolve time.
     private static func mergeLines(_ text: String, into values: inout [String: String]) {
-        for rawLine in text.split(separator: "\n") {
+        for rawLine in text.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: .whitespaces)
             guard !line.isEmpty, !line.hasPrefix("#"), let separator = line.firstIndex(of: "=") else {
                 continue

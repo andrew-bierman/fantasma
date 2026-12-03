@@ -4,11 +4,11 @@ import GhosttyTheme
 
 /// The binary doubles as a CLI (mirroring Ghostty's `+action` convention):
 /// `fantasma +new-window`, `+toggle-float`, `+show-config`, `+list-themes`,
-/// `+reload-config`. Actions are posted over DistributedNotificationCenter
+/// `+settings`, `+reload-config`. Actions are posted over DistributedNotificationCenter
 /// to the running instance, or handled locally and printed when no instance
 /// is needed.
 enum FantasmaCLI {
-    static let actions = ["+new-window", "+toggle-float", "+show-config", "+list-themes", "+reload-config", "+verify-bundle"]
+    static let actions = ["+new-window", "+toggle-float", "+settings", "+show-config", "+list-themes", "+reload-config", "+verify-bundle"]
 
     /// Returns true when the arguments name a CLI action (caller should not
     /// continue into the app).
@@ -21,6 +21,8 @@ enum FantasmaCLI {
             post(.fantasmaNewWindow)
         case "+toggle-float":
             post(.fantasmaToggleFloat)
+        case "+settings":
+            post(.fantasmaOpenSettings)
         case "+reload-config":
             post(.fantasmaReloadConfig)
         case "+show-config":

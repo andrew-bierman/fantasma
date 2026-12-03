@@ -53,12 +53,12 @@ and size across summons and relaunches. With `clear_on_open = true`
 (default) every summon starts a fresh shell, and that shell starts in the
 working directory of your last Fantasma shell (OSC 7).
 
-The Fantasma menu bar icon is on by default in floating mode. It opens the
-configuration file through **Settings…**, shows or hides the float, opens a
-tiled window, and offers a manual **Check for Updates…** action. Update checks
-run only when selected and compare the installed version with the latest
-GitHub release. Set `menu_bar_icon = false` to hide the icon; ⌘, still opens
-the configuration file from the float.
+The Fantasma ghost is on by default in the menu bar in floating mode. It
+opens **Settings…**, shows or hides the float, opens a tiled window, and offers
+**Check for Updates…**. When an update is available, choose **Install and
+Relaunch** to download and install it from Fantasma. Save your terminal work
+first. Set `menu_bar_icon = false` to hide the icon. ⌘, still opens Settings
+from the float.
 
 **Tiled windows** — `fantasma +new-window` opens a normal titled window that
 your tiling manager manages like any other app. ⌘W closes it. Both window
@@ -80,18 +80,25 @@ scrollback search.
 ```bash
 fantasma +toggle-float      # summon/dismiss the overlay
 fantasma +new-window        # open a tiled window
+fantasma +settings          # open Settings in the running app
 fantasma +show-config       # print the resolved configuration
 fantasma +list-themes       # list bundled theme names
 fantasma +reload-config     # re-read the config file
 ```
 
 **Keys**: ⌘W dismiss/close · ⌘Q quit · ⌘F find · ⌘= / ⌘- / ⌘0 font zoom ·
-⌘, opens the config.
+⌘, opens Settings.
 
 Drag the grip at the top to move the float, or hold ⌘ and drag within the
 terminal. Drag the outer edges to resize.
 
 ## Configuration
+
+Open **Settings…** from the menu-bar ghost, press **⌘,**, or run
+`fantasma +settings` while Fantasma is running. **Save** writes the settings
+you changed to `fantasma.conf` and applies the changes that support live
+reload. Floater size and placement changes apply on relaunch. **Show Config
+in Finder** reveals the file for manual editing.
 
 `~/.config/fantasma/fantasma.conf` — `key = value` lines, `#` comments,
 unknown keys ignored, read at launch. Fantasma also imports recognized keys
