@@ -5,6 +5,7 @@ import Carbon.HIToolbox
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: OverlayWindow?
     private var surface: TerminalSurface?
+    private weak var dragBar: OverlayDragBar?
     private var findBar: FindBarController?
     private var gate = SummonGate()
     private var activationRetry: DispatchWorkItem?
@@ -13,6 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var finalActivationRetryUsed = false
     private var keyMonitor: Any?
     private var statusItem: NSStatusItem?
+    private var settingsWindow: NSWindow?
     private var updateCheckInFlight = false
     private var reopenTimestamp: Date?
     private var isQuitting = false
@@ -164,6 +166,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         DistributedNotificationCenter.default().addObserver(
             self,
+            selector: #selector(openSettings(_:)),
+            name: .fantasmaOpenSettings,
+            object: nil,
+            suspensionBehavior: .deliverImmediately
+        )
+        DistributedNotificationCenter.default().addObserver(
+            self,
             selector: #selector(reloadConfigRequested(_:)),
             name: .fantasmaReloadConfig,
             object: nil,
@@ -246,9 +255,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            button.image = NSImage(systemSymbolName: "terminal", accessibilityDescription: "Fantasma")
-            button.image?.isTemplate = true
-            if button.image == nil { button.title = "👻" }
+            button.image = MenuBarGhost.makeImage()
+            button.setAccessibilityLabel("Fantasma")
         }
         let menu = NSMenu()
         let toggleItem = NSMenuItem(title: "Show/Hide Float", action: #selector(toggleFloatFromMenu(_:)), keyEquivalent: "")
@@ -281,36 +289,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openSettings(_ sender: Any?) {
-        let path = FantasmaConfigLoader.ensureDefaultFile()
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+        if !pinned, window?.isVisible == true { hide() }
+        if settingsWindow?.isVisible != true {
+            let settings = makeSettingsWindow { [weak self] in
+                self?.reloadConfig()
+                self?.settingsWindow?.close()
+            }
+            settings.center()
+            settingsWindow = settings
+        }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func checkForUpdates(_ sender: Any?) {
         guard !updateCheckInFlight else { return }
         updateCheckInFlight = true
+        let menuItem = sender as? NSMenuItem
+        let menuTitle = menuItem?.title
+        menuItem?.title = "Checking for Updates…"
         let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
         Task {
-            defer { updateCheckInFlight = false }
+            defer {
+                updateCheckInFlight = false
+                if let menuTitle { menuItem?.title = menuTitle }
+            }
             let alert = NSAlert()
+            var installing = false
             do {
                 switch try await UpdateChecker.check(currentVersion: current) {
-                case .available(let version, let url):
-                    alert.messageText = "Fantasma \(version) is available"
-                    alert.informativeText = "You have Fantasma \(current)."
-                    alert.addButton(withTitle: "View Release")
+                case .available(let release):
+                    alert.messageText = "Fantasma \(release.version) is available"
+                    alert.informativeText = "Save any terminal work before installing. Fantasma will relaunch to finish the update."
+                    alert.addButton(withTitle: "Install and Relaunch")
                     alert.addButton(withTitle: "Later")
                     NSApp.activate(ignoringOtherApps: true)
-                    if alert.runModal() == .alertFirstButtonReturn {
-                        NSWorkspace.shared.open(url)
-                    }
+                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    installing = true
+                    menuItem?.title = "Installing Update…"
+                    try await UpdateInstaller.install(release, replacing: Bundle.main.bundleURL)
+                    NSApp.terminate(nil)
                     return
                 case .current:
                     alert.messageText = "Fantasma is up to date"
                     alert.informativeText = "You have Fantasma \(current)."
                 }
             } catch {
-                alert.messageText = "Couldn’t check for updates"
-                alert.informativeText = "Check your connection and try again."
+                let errorAlert = NSAlert()
+                errorAlert.messageText = installing ? "Couldn’t install the update" : "Couldn’t check for updates"
+                errorAlert.informativeText = error.localizedDescription
+                errorAlert.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                errorAlert.runModal()
+                return
             }
             alert.addButton(withTitle: "OK")
             NSApp.activate(ignoringOtherApps: true)
@@ -370,7 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Cmd-Tab back to a hidden Fantasma must re-summon the float —
         // activation alone leaves the app active with no visible window
         // and dead input. Ignore activation during our own hide path.
-        guard !pinned, !isQuitting, let window else { return }
+        guard !pinned, !isQuitting, settingsWindow?.isVisible != true, let window else { return }
         if !window.isVisible {
             show()
         } else if !gate.armed, activationRetry == nil, armHold == nil {
@@ -393,13 +424,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// on repeated identical themes, so duplicate posts are harmless.
     @objc private func systemAppearanceChanged(_ notification: Notification) {
         let name = TerminalSurface.effectiveThemeName(for: config)
-        surface?.applyTheme(named: name)
+        if let surface {
+            surface.applyTheme(named: name)
+            dragBar?.terminalBackground = surface.backgroundColor
+        }
         for controller in normalWindows {
             controller.applyTheme(named: name)
         }
     }
 
     @objc private func reloadConfigRequested(_ notification: Notification) {
+        reloadConfig()
+    }
+
+    private func reloadConfig() {
         let previous = config
         let loaded = FantasmaConfigLoader.loadWithStatus()
         // An unreadable primary config is a transient failure, not the
@@ -509,6 +547,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if let settingsWindow, settingsWindow.isVisible {
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return false
+        }
         // Our own LS activation request (see activateAttempt) lands here
         // while the summon handshake is running: do not treat it as a
         // toggle — it would hide the float we are trying to summon.
@@ -554,8 +596,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let dragBar = OverlayDragBar(
             frame: NSRect(x: 0, y: terminalHeight, width: frame.width, height: OverlayDragBar.height)
         )
+        dragBar.terminalBackground = surface.backgroundColor
         dragBar.autoresizingMask = [.width, .minYMargin]
         container.addSubview(dragBar)
+        self.dragBar = dragBar
         window.contentView = container
 
         let edgeResizer = EdgeResizeControllerView(frame: frame)

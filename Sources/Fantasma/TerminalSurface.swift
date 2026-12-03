@@ -10,6 +10,11 @@ final class TerminalSurface: NSObject {
 
     let terminalView: TerminalView
     private let controller: TerminalController
+    var backgroundColor: NSColor {
+        let color = controller.backgroundColor
+        return NSColor(srgbRed: CGFloat(color.red) / 255, green: CGFloat(color.green) / 255,
+                       blue: CGFloat(color.blue) / 255, alpha: 1)
+    }
     /// Font zoom state for this surface (⌘=/⌘+/⌘−/⌘0); 0 is the config
     /// default the surface booted with.
     let fontZoom: FontZoom
