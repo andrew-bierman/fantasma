@@ -17,11 +17,12 @@ engine, packaged for Apple platforms).
 ## Install
 
 On an Apple silicon Mac with macOS 14 or later, download the signed, notarized
-ZIP from [Releases](https://github.com/andrew-bierman/fantasma/releases/latest).
+ZIP (`Fantasma-0.4.14-arm64.zip` in `v0.4.14+`) from
+[Releases](https://github.com/andrew-bierman/fantasma/releases/latest).
 Extract it, move `Fantasma.app` to Applications, and open it.
 
-If Python 3 is available, the installer also links the `fantasma` CLI in
-`~/.local/bin`.
+The installer (`install.sh`, requires Python 3) installs `Fantasma.app` to
+`~/Applications` and links the `fantasma` CLI in `~/.local/bin`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash
