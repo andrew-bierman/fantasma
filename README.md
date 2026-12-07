@@ -162,17 +162,14 @@ arbitrary names fall back to the engine default.
 swift build -c release    # build
 swift test                # unit tests
 scripts/smoke.sh          # end-to-end AX loop (needs Accessibility permission)
-scripts/release.sh        # cut a release from main (bump VERSION first)
 scripts/notarize.sh       # optional: Developer ID sign + notarize + staple
 ```
 
 Every PR that changes code must bump `VERSION` — a GitHub Action enforces it.
 Releases are cut only from `main`, and tags are immutable.
 
-Run **macOS release** from the GitHub Actions tab on `main`. The workflow tests,
-signs, notarizes, and uploads a stapled ZIP. Enable **Publish a GitHub release
-from VERSION** after bumping `VERSION` to an unused version. Update the
-Homebrew tap after publishing if you are distributing that version through it.
+Follow the [signed GitHub release procedure](docs/RELEASING.md#publish-the-github-release)
+to verify the candidate and publish the stapled ZIP from `main`.
 
 Store these secrets in the `macos-notarization` GitHub environment, restricted
 to the `main` branch.
