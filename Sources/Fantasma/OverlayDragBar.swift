@@ -19,7 +19,10 @@ final class OverlayDragBar: NSView {
         NSBezierPath(roundedRect: grip, xRadius: 1.5, yRadius: 1.5).fill()
     }
 
+    override var mouseDownCanMoveWindow: Bool { true }
+
     override func mouseDown(with event: NSEvent) {
-        window?.performDrag(with: event)
+        guard let window else { return }
+        EdgeResizeControllerView.dragMove(window)
     }
 }

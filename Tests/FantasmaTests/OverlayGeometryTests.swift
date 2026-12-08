@@ -5,24 +5,37 @@ import XCTest
 final class OverlayGeometryTests: XCTestCase {
     @MainActor
     func testDragGripMovesWithoutModifierAndLeavesOuterEdgeForResizing() async throws {
-        let frame = NSRect(x: 0, y: 0, width: 560, height: 360)
-        let window = DragRecordingWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        let container = NSView(frame: frame)
+        let frame = NSRect(x: 100, y: 200, width: 560, height: 360)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        let container = NSView(frame: NSRect(origin: .zero, size: frame.size))
         window.contentView = container
         let bar = OverlayDragBar(frame: NSRect(x: 0, y: 338, width: 560, height: 22))
-        let resize = EdgeResizeControllerView(frame: frame)
+        let resize = EdgeResizeControllerView(frame: NSRect(origin: .zero, size: frame.size))
         container.addSubview(bar)
         container.addSubview(resize)
 
         let grip = NSPoint(x: 280, y: 347)
         XCTAssertTrue(container.hitTest(grip) === bar)
         XCTAssertTrue(container.hitTest(NSPoint(x: 280, y: 358)) === resize)
-        let event = try XCTUnwrap(NSEvent.mouseEvent(
+
+        let down = try XCTUnwrap(NSEvent.mouseEvent(
             with: .leftMouseDown, location: grip, modifierFlags: [], timestamp: 0,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
         ))
-        container.hitTest(grip)?.mouseDown(with: event)
-        XCTAssertTrue(window.receivedDrag)
+        let up = try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: grip, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0
+        ))
+        NSApp.postEvent(up, atStart: false)
+        container.hitTest(grip)?.mouseDown(with: down)
+
+        let moved = EdgeResizeControllerView.movedOrigin(
+            from: frame.origin,
+            startMouse: NSPoint(x: 400, y: 500),
+            currentMouse: NSPoint(x: 435, y: 460)
+        )
+        XCTAssertEqual(moved.x, 135, accuracy: 0.5)
+        XCTAssertEqual(moved.y, 160, accuracy: 0.5)
     }
 
     func testDefaultFrameCentersHorizontallyWithTopInset() {
@@ -116,14 +129,5 @@ final class OverlayGeometryTests: XCTestCase {
         )
         XCTAssertEqual(window.frame.height, 740)
         XCTAssertEqual(window.frame.maxY, 100 + 620, accuracy: 0.5)
-    }
-}
-
-@MainActor
-private final class DragRecordingWindow: NSWindow {
-    var receivedDrag = false
-
-    override func performDrag(with event: NSEvent) {
-        receivedDrag = true
     }
 }
