@@ -33,7 +33,7 @@ final class EdgeResizeControllerView: NSView {
         let local = convert(start, from: nil)
         let edges = Self.edges(at: local, in: bounds)
         if edges.isEmpty {
-            window.performDrag(with: event)
+            Self.dragMove(window)
             return
         }
         let startFrame = window.frame
@@ -58,6 +58,33 @@ final class EdgeResizeControllerView: NSView {
         if local.y <= thickness { edges.insert(.bottom) }
         if local.y >= bounds.maxY - thickness { edges.insert(.top) }
         return edges
+    }
+
+    /// Moves `window` by tracking screen-space mouse deltas until mouse-up.
+    /// Direct frame updates avoid WindowServer's `.borderless` `performDrag`
+    /// no-op while keeping drag behavior uniform across the grip bar and Cmd+drag.
+    static func dragMove(_ window: NSWindow) {
+        let startOrigin = window.frame.origin
+        let startMouse = NSEvent.mouseLocation
+        var dragging = true
+        while dragging, let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            if next.type == .leftMouseUp {
+                dragging = false
+                continue
+            }
+            window.setFrameOrigin(movedOrigin(
+                from: startOrigin,
+                startMouse: startMouse,
+                currentMouse: NSEvent.mouseLocation
+            ))
+        }
+    }
+
+    static func movedOrigin(from startOrigin: NSPoint, startMouse: NSPoint, currentMouse: NSPoint) -> NSPoint {
+        NSPoint(
+            x: startOrigin.x + (currentMouse.x - startMouse.x),
+            y: startOrigin.y + (currentMouse.y - startMouse.y)
+        )
     }
 
     /// Applies a drag delta to the start frame for the given edges.
