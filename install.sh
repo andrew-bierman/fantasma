@@ -4,7 +4,13 @@
 set -euo pipefail
 
 REPO="andrew-bierman/fantasma"
-DEST="${HOME}/Applications"
+if [ -z "${DEST:-}" ]; then
+  if [ -w "/Applications" ]; then
+    DEST="/Applications"
+  else
+    DEST="${HOME}/Applications"
+  fi
+fi
 
 fail() { echo "fantasma install failed: $*" >&2; exit 1; }
 [ "$(uname)" = "Darwin" ] || fail "macOS only"
@@ -82,6 +88,9 @@ APP_PUBLISHED=1
 python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
   "$CLI_STAGE/fantasma" "$CLI" || fail "could not replace CLI link"
 COMMITTED=1
+if [ "$DEST" != "${HOME}/Applications" ] && { [ -e "${HOME}/Applications/Fantasma.app" ] || [ -L "${HOME}/Applications/Fantasma.app" ]; }; then
+  rm -rf "${HOME}/Applications/Fantasma.app"
+fi
 
 open "$APP"
 echo "Installed: $DEST/Fantasma.app"
