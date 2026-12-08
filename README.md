@@ -22,7 +22,7 @@ ZIP (`Fantasma-0.4.14-arm64.zip` in `v0.4.14+`) from
 Extract it, move `Fantasma.app` to Applications, and open it.
 
 The installer (`install.sh`, requires Python 3) installs `Fantasma.app` to
-`~/Applications` and links the `fantasma` CLI in `~/.local/bin`:
+`/Applications` and links the `fantasma` CLI in `~/.local/bin`:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash
@@ -39,7 +39,7 @@ From source:
 
 ```bash
 git clone https://github.com/andrew-bierman/fantasma && cd fantasma
-scripts/install.sh        # build + install to ~/Applications + link the CLI
+scripts/install.sh        # build + install to /Applications + link the CLI
 ```
 
 Requires macOS 14+, Swift tools 6.2 (Xcode 26+ toolchain). The first build

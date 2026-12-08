@@ -87,6 +87,7 @@ exec "$TEST_REAL_CP" "$@"
         env = {
             **os.environ,
             "HOME": str(home),
+            "DEST": str(installed.parent),
             "PATH": f"{stubs}:{os.environ['PATH']}",
             "TMPDIR": str(root),
             "TEST_ARCHIVE": str(archive),
