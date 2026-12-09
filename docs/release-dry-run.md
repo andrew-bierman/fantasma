@@ -1,0 +1,108 @@
+# macOS Signing, Notarization, and Release Dry-Run Checklist
+
+This checklist covers the credentials, signing posture, CI dry-run, and local preflight commands for verifying a Fantasma macOS release without publishing a tag or GitHub release.
+
+For the full end-to-end release and post-release verification procedure, see [Releasing Fantasma](RELEASING.md).
+
+## 1. Environment Secrets and Local Keychain Setup
+
+### GitHub `macos-notarization` Environment
+
+The [release workflow](../.github/workflows/release.yml) runs the `notarize` job only on `main` (`if: github.ref == 'refs/heads/main'`) against the `macos-notarization` GitHub environment, which must be restricted to the `main` branch.
+
+| Setting / Secret | Value |
+|---|---|
+| `DEVELOPER_ID_P12_BASE64` | Base64-encoded Developer ID Application `.p12` certificate export |
+| `DEVELOPER_ID_P12_PASSWORD` | Password for the `.p12` export |
+| `APPLE_NOTARY_APPLE_ID` | Apple Account email used for notarization |
+| `APPLE_NOTARY_PASSWORD` | Apple app-specific password for CI |
+| `APPLE_TEAM_ID` | `666HGMV2LU` (configured in `.github/workflows/release.yml`) |
+
+### Local `fantasma-notary` Keychain Profile
+
+For local notarization with `scripts/notarize.sh`, store credentials once in the login keychain under the `fantasma-notary` profile:
+
+```bash
+xcrun notarytool store-credentials fantasma-notary \
+  --apple-id you@example.com --team-id 666HGMV2LU
+```
+
+When `APPLE_ID`, `APPLE_PASSWORD`, and `APPLE_TEAM_ID` are unset, `scripts/notarize.sh` automatically uses `--keychain-profile fantasma-notary`.
+
+## 2. Signing Posture, `Info.plist` Keys, and Entitlements
+
+### Signing and Verification Flags
+
+`scripts/notarize.sh` signs the assembled app bundle with hardened runtime and a secure timestamp, then verifies the signature strictly:
+
+```bash
+codesign --force --options runtime --sign "$IDENTITY" --timestamp "$APP"
+codesign --verify --deep --strict --verbose=2 "$APP"
+```
+
+### `Info.plist` Keys
+
+`scripts/build-app.sh` writes `Fantasma.app/Contents/Info.plist` (and merges the compiled `Assets/AppIcon.icon` partial plist from `xcrun actool`):
+
+| Key | Value |
+|---|---|
+| `CFBundleDevelopmentRegion` | `en` |
+| `CFBundleExecutable` | `Fantasma` |
+| `CFBundleIdentifier` | `com.andrewbierman.fantasma` |
+| `CFBundleName` | `Fantasma` |
+| `CFBundleDisplayName` | `Fantasma` |
+| `CFBundlePackageType` | `APPL` |
+| `CFBundleShortVersionString` | `${VERSION}` |
+| `CFBundleVersion` | `${VERSION}` |
+| `LSUIElement` | `true` |
+| `NSAppSleepDisabled` | `true` |
+
+### Zero-Entitlements Posture
+
+Fantasma ships with an explicit zero-entitlements posture for direct distribution: neither `scripts/build-app.sh` nor `scripts/notarize.sh` passes `--entitlements` to `codesign`, and no `.entitlements` file is embedded in the bundle.
+
+After signing and notarization, validate Gatekeeper distribution eligibility with:
+
+```bash
+syspolicy_check distribution Fantasma.app
+```
+
+## 3. Step-by-Step CI Dry-Run (`publish=false`)
+
+1. Confirm `main` has the candidate commit, `VERSION` is bumped to an unused semver value, and the `ci` workflow is green on that SHA.
+2. Dispatch the release workflow on `main` with `publish=false`:
+   - **GitHub UI:** **Actions → macOS release → Run workflow**, select branch `main`, and leave **Publish a GitHub release from VERSION** unchecked.
+   - **CLI:**
+     ```bash
+     gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f publish=false
+     ```
+3. Verify expected job outcomes:
+   - **`notarize` job (`macos-26`, `macos-notarization` environment):**
+     - Runs `swift test -q` and `scripts/build-app.sh`.
+     - Creates a temporary keychain, imports `DEVELOPER_ID_P12_BASE64`, runs `scripts/notarize.sh`, and verifies with `codesign --verify --deep --strict Fantasma.app` and `syspolicy_check distribution Fantasma.app`.
+     - Packages `Fantasma-$version/Fantasma.app` into `Fantasma-$version-arm64.zip`.
+     - Extracts the ZIP in `$RUNNER_TEMP` and verifies `codesign --verify --deep --strict "$app"`, `xcrun stapler validate "$app"`, and `"$app/Contents/MacOS/Fantasma" +verify-bundle`.
+     - Uploads the `Fantasma-<version>-arm64` Actions artifact containing `Fantasma-<version>-arm64.zip`.
+   - **`publish` job (`if: inputs.publish`):**
+     - Skipped cleanly; no git tag or GitHub release is created.
+4. Download the `Fantasma-<version>-arm64` artifact on an Apple silicon Mac, record the SHA-256 of `Fantasma-<version>-arm64.zip`, extract it with `ditto -x -k`, and run `codesign --verify --deep --strict`, `syspolicy_check distribution`, `xcrun stapler validate`, and `+verify-bundle`.
+
+## 4. Local Preflight and Dry-Run Commands
+
+Run these checks on macOS from a clean `main` checkout before dispatching a release:
+
+```bash
+scripts/release-check.sh
+swift test -q
+scripts/build-app.sh
+scripts/release.sh --dry-run
+codesign --verify --deep --strict Fantasma.app
+```
+
+If you also run `scripts/notarize.sh` locally, verify distribution acceptance and stapling afterward:
+
+```bash
+codesign --verify --deep --strict Fantasma.app
+syspolicy_check distribution Fantasma.app
+xcrun stapler validate Fantasma.app
+```
