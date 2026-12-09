@@ -170,7 +170,8 @@ Every PR that changes code must bump `VERSION` — a GitHub Action enforces it.
 Releases are cut only from `main`, and tags are immutable.
 
 Follow the [signed GitHub release procedure](docs/RELEASING.md#publish-the-github-release)
-to verify the candidate and publish the stapled ZIP from `main`.
+to verify the candidate and publish the stapled ZIP from `main`, or review the
+[signing, notarization, and release dry-run checklist](docs/release-dry-run.md).
 
 Store these secrets in the `macos-notarization` GitHub environment, restricted
 to the `main` branch.
