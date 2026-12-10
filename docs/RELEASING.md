@@ -66,26 +66,32 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
    Verify the inner ZIP with the sidecar and record both filenames, the
    inner ZIP digest, the run URL and the skipped publish job.
    [Release workflow](../.github/workflows/release.yml)
-3. On an authorized Apple silicon Mac, place the downloaded inner ZIP in an
-   empty test directory. Set `version` to the candidate's `VERSION` and run
-   the checks below. Record the digest and command results. The workflow
+3. On an authorized Apple silicon Mac, place the downloaded inner ZIP and
+   its `.zip.sha256` sidecar together in an empty test directory. From that
+   directory, set `version` to the candidate's `VERSION` and run the checks
+   below. A failed checksum stops the checks before extraction. Record
+   the digest and command results. The workflow
    checks Gatekeeper against the signed app before packaging and checks the
    signature, staple and bundle on the extracted app. Run Gatekeeper on the
    extracted app too.
 
 ```bash
-zip="Fantasma-${version}-arm64.zip"
-shasum -a 256 "$zip"
-mkdir -p extracted
-ditto -x -k "$zip" extracted
-app="$PWD/extracted/Fantasma-${version}/Fantasma.app"
-codesign --verify --deep --strict "$app"
-syspolicy_check distribution "$app"
-xcrun stapler validate "$app"
-"$app/Contents/MacOS/Fantasma" +verify-bundle
-/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist"
+(
+  set -e
+  zip="Fantasma-${version}-arm64.zip"
+  shasum -a 256 -c "$zip.sha256"
+  shasum -a 256 "$zip"
+  mkdir -p extracted
+  ditto -x -k "$zip" extracted
+  app="$PWD/extracted/Fantasma-${version}/Fantasma.app"
+  codesign --verify --deep --strict "$app"
+  syspolicy_check distribution "$app"
+  xcrun stapler validate "$app"
+  "$app/Contents/MacOS/Fantasma" +verify-bundle
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist"
+)
 ```
 
 Expect bundle ID `com.andrewbierman.fantasma` and both version fields equal
