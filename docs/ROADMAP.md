@@ -131,7 +131,7 @@ blockers were filed, one below the requested minimum. Both carry
 
 | New bead | Recorded dependency at filing | Release prerequisite |
 | --- | --- | --- |
-| `ft-uf78n` | Roadmap implementation `ft-i1dmy` | Wait for the verified roadmap merge on `main` and any launch-required fix merges. The source bead can close before these receipts exist. |
+| `ft-uf78n` | Roadmap implementation `ft-i1dmy` | Andrew or an authorized queue operator must hold dispatch until the roadmap merge SHA is verified on `main` and any launch-required fixes are merged. The source bead can close before these receipts exist. |
 | `ft-5zm7z` | `ft-uf78n` | Wait for successful preflight and release-owner authorization. |
 
 The existing `ft-v6mn`, `ft-l38` and `ft-v9t` are open with exhausted
