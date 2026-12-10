@@ -63,8 +63,9 @@ roadmap update.
 **Owner** Andrew or the authorized release and signing operator. **Rig bead**
 `ft-uf78n`.
 
-After the roadmap and any launch-required fixes merge, record their merged
-PRs and freeze the candidate's full main SHA and unused version tag. Verify
+Require the roadmap PR URL, its verified merge SHA on `main`, and the merge
+receipts for any launch-required fixes before starting preflight. Freeze the
+candidate's full main SHA and unused version tag after those merges. Verify
 macOS CI at that SHA and run signed preflight with `publish=false`. Record the
 ZIP and sidecar names, inner ZIP SHA-256, signature, Gatekeeper, staple and
 bundle results, and the skipped publish job. Repeat CI and preflight evidence
@@ -128,10 +129,10 @@ Rig work was rechecked at **2026-12-10T14:42:45Z**. Two distinct new launch
 blockers were filed, one below the requested minimum. Both carry
 `gasgrid-auto` and sit outside the roadmap implementation convoy.
 
-| New bead | Prerequisite | State at filing |
+| New bead | Recorded dependency at filing | Release prerequisite |
 | --- | --- | --- |
-| `ft-uf78n` | Roadmap implementation `ft-i1dmy`. Final roadmap merge and any required fixes gate candidate selection. | Waiting on the roadmap work |
-| `ft-5zm7z` | `ft-uf78n`, then release-owner authorization | Waiting on preflight |
+| `ft-uf78n` | Roadmap implementation `ft-i1dmy` | Wait for the verified roadmap merge on `main` and any launch-required fix merges. The source bead can close before these receipts exist. |
+| `ft-5zm7z` | `ft-uf78n` | Wait for successful preflight and release-owner authorization. |
 
 The existing `ft-v6mn`, `ft-l38` and `ft-v9t` are open with exhausted
 Gas City dispatch attempts. Coordinate directly with the named device owners.
