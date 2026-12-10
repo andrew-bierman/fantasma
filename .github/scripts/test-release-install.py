@@ -1,5 +1,6 @@
 """Exercise the release installer offline with a synthetic app ZIP."""
 
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -44,6 +45,18 @@ def test_release_install(installer):
         subprocess.run(
             ["zip", "-qyr", str(archive), app.parent.name], cwd=root, check=True
         )
+        valid_sha256 = root / "release.zip.sha256"
+        valid_sha256.write_text(
+            f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  Fantasma-0.0.0-arm64.zip\n"
+        )
+        bad_sha256 = root / "bad.zip.sha256"
+        bad_sha256.write_text(f"{'0' * 64}  Fantasma-0.0.0-arm64.zip\n")
+        corrupt_archive = root / "corrupt.zip"
+        corrupt_archive.write_bytes(b"not a valid zip archive\n")
+        corrupt_sha256 = root / "corrupt.zip.sha256"
+        corrupt_sha256.write_text(
+            f"{hashlib.sha256(corrupt_archive.read_bytes()).hexdigest()}  Fantasma-0.0.0-arm64.zip\n"
+        )
 
         stubs = root / "bin"
         stubs.mkdir()
@@ -52,12 +65,20 @@ def test_release_install(installer):
             "python3": """
 if [ "$1" = - ]; then
     echo "https://offline.invalid/Fantasma.zip"
+    if [ "${TEST_OMIT_CHECKSUM_URL:-}" != 1 ]; then
+        echo "https://offline.invalid/Fantasma.zip.sha256"
+    fi
     exit 0
 fi
 if [ "${TEST_FAIL_CLI:-}" = 1 ]; then exit 1; fi
 exec "$TEST_REAL_PYTHON" "$@"
 """,
-            "curl": 'cp "$TEST_ARCHIVE" "$4"',
+            "curl": """
+case "$2" in
+    *.sha256) cp "$TEST_CHECKSUM" "$4" ;;
+    *) cp "$TEST_ARCHIVE" "$4" ;;
+esac
+""",
             "cp": """
 if [ "${TEST_FAIL_COPY:-}" = 1 ] && [ "$1" = -pRP ]; then
     mkdir -p "$3/Contents"
@@ -91,22 +112,26 @@ exec "$TEST_REAL_CP" "$@"
             "PATH": f"{stubs}:{os.environ['PATH']}",
             "TMPDIR": str(root),
             "TEST_ARCHIVE": str(archive),
+            "TEST_CHECKSUM": str(valid_sha256),
             "TEST_LAUNCH": str(launch),
             "TEST_XATTR": str(xattr),
             "TEST_REAL_CP": shutil.which("cp"),
             "TEST_REAL_PYTHON": sys.executable,
         }
-        for failure, message in (
-            ("TEST_FAIL_COPY", "could not stage Fantasma.app"),
-            ("TEST_FAIL_CLI", "could not replace CLI link"),
+        for label, overrides, message in (
+            ("TEST_OMIT_CHECKSUM_URL", {"TEST_OMIT_CHECKSUM_URL": "1"}, "could not resolve release checksum asset"),
+            ("bad.zip.sha256", {"TEST_CHECKSUM": str(bad_sha256)}, "checksum mismatch"),
+            ("corrupt.zip", {"TEST_ARCHIVE": str(corrupt_archive), "TEST_CHECKSUM": str(corrupt_sha256)}, "archive extraction failed"),
+            ("TEST_FAIL_COPY", {"TEST_FAIL_COPY": "1"}, "could not stage Fantasma.app"),
+            ("TEST_FAIL_CLI", {"TEST_FAIL_CLI": "1"}, "could not replace CLI link"),
         ):
             failed = subprocess.run(
-                command, env={**env, failure: "1"}, capture_output=True, text=True
+                command, env={**env, **overrides}, capture_output=True, text=True
             )
-            assert failed.returncode != 0, f"Installer succeeded despite {failure}"
+            assert failed.returncode != 0, f"Installer succeeded despite {label}"
             assert installed.is_dir() and snapshot(installed) == previous, "Old app was changed"
             assert os.readlink(cli) == "previous-cli", "Old CLI link was changed"
-            assert not launch.exists(), f"Installer launched despite {failure}"
+            assert not launch.exists(), f"Installer launched despite {label}"
             assert f"fantasma install failed: {message}" in failed.stderr
             assert not list(installed.parent.glob(".fantasma-install.*"))
             assert not list(cli.parent.glob(".fantasma-install.*"))
