@@ -69,7 +69,8 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
 3. On an authorized Apple silicon Mac, place the downloaded inner ZIP and
    its `.zip.sha256` sidecar together in an empty test directory. From that
    directory, set `version` to the candidate's `VERSION` and run the checks
-   below. A failed checksum stops the checks before extraction. Record
+   below. The sidecar must contain the checksum line for that ZIP. A
+   missing or mismatched entry stops the checks before extraction. Record
    the digest and command results. The workflow
    checks Gatekeeper against the signed app before packaging and checks the
    signature, staple and bundle on the extracted app. Run Gatekeeper on the
@@ -79,8 +80,12 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
 (
   set -e
   zip="Fantasma-${version}-arm64.zip"
-  shasum -a 256 -c "$zip.sha256"
-  shasum -a 256 "$zip"
+  checksum=$(shasum -a 256 "$zip")
+  if ! grep -Fxq -- "$checksum" "$zip.sha256"; then
+    printf 'No matching checksum for %s in %s\n' "$zip" "$zip.sha256" >&2
+    exit 1
+  fi
+  printf '%s\n' "$checksum"
   mkdir -p extracted
   ditto -x -k "$zip" extracted
   app="$PWD/extracted/Fantasma-${version}/Fantasma.app"
