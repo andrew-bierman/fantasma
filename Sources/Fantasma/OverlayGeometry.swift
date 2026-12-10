@@ -1,7 +1,7 @@
 import AppKit
 
 /// Placement math for the overlay frame (KTD10): configured size (or the
-/// 960×620 default), centered horizontally with a fixed top inset, or at
+/// 560×360 default), centered horizontally with a fixed top inset, or at
 /// explicitly configured coordinates — always inside the visible frame.
 /// The minimum size floor governs interactive resizing (contentMinSize),
 /// not placement.

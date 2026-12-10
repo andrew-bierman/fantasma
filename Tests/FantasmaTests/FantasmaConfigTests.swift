@@ -197,4 +197,104 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(config.padding, 8)
         XCTAssertEqual(config.floatWidth, nil)
     }
+
+    func testDefaultTemplateTextAndEnsureDefaultFileUses560x360() throws {
+        let template = FantasmaConfigLoader.defaultTemplateText()
+        XCTAssertTrue(template.contains("# float_width = 560"))
+        XCTAssertTrue(template.contains("# float_height = 360"))
+
+        let dir = (NSTemporaryDirectory() as NSString)
+            .appendingPathComponent("fantasma-default-\(UUID().uuidString)")
+        let path = (dir as NSString).appendingPathComponent("fantasma.conf")
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let url = try FantasmaConfigLoader.ensureDefaultFile(path: path)
+        XCTAssertEqual(url.path, path)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), template)
+
+        // Existing file is preserved.
+        try "theme = Nord\n".write(toFile: path, atomically: true, encoding: .utf8)
+        _ = try FantasmaConfigLoader.ensureDefaultFile(path: path)
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "theme = Nord\n")
+    }
+
+    func testLoadWithDiagnosticsTracksLineNumbersAndPreservesFallbacks() {
+        let ghostty = writeTemp("""
+        font-size = 16
+        cursor-style = bar
+        unmapped_directive_without_equals
+        """)
+        let fantasma = writeTemp("""
+        # header comment
+
+        missing_equals_line
+        = orphan_value
+        theme = ""
+        unknown_key = foo
+        font_size = 0
+        padding = -1
+        float_width = 199
+        float_height = 149
+        float_x = nope
+        clear_on_open = maybe
+        copy_on_select = false
+        """)
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
+        XCTAssertTrue(result.primaryReadable)
+        // Fallback defaults and valid Ghostty/Fantasma values are preserved.
+        XCTAssertEqual(result.config.fontSize, 16)
+        XCTAssertEqual(result.config.theme, "Dracula")
+        XCTAssertEqual(result.config.padding, 8)
+        XCTAssertNil(result.config.floatWidth)
+        XCTAssertNil(result.config.floatHeight)
+        XCTAssertNil(result.config.floatX)
+        XCTAssertEqual(result.config.clearOnOpen, true)
+        XCTAssertEqual(result.config.copyOnSelect, false)
+
+        // Line numbers are 1-based and count blank lines and comments;
+        // unknown Ghostty directives produce no diagnostics.
+        XCTAssertEqual(result.diagnostics.count, 10)
+        XCTAssertEqual(result.diagnostics[0].kind, .missingSeparator)
+        XCTAssertEqual(result.diagnostics[0].line, 3)
+        XCTAssertEqual(result.diagnostics[1].kind, .emptyKey)
+        XCTAssertEqual(result.diagnostics[1].line, 4)
+        XCTAssertEqual(result.diagnostics[2].kind, .emptyValue)
+        XCTAssertEqual(result.diagnostics[2].line, 5)
+        XCTAssertEqual(result.diagnostics[2].key, "theme")
+        XCTAssertEqual(result.diagnostics[3].kind, .unknownKey)
+        XCTAssertEqual(result.diagnostics[3].line, 6)
+        XCTAssertEqual(result.diagnostics[3].key, "unknown_key")
+        XCTAssertEqual(result.diagnostics[4].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[4].line, 7)
+        XCTAssertEqual(result.diagnostics[4].key, "font_size")
+        XCTAssertEqual(result.diagnostics[5].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[5].line, 8)
+        XCTAssertEqual(result.diagnostics[5].key, "padding")
+        XCTAssertEqual(result.diagnostics[6].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[6].line, 9)
+        XCTAssertEqual(result.diagnostics[6].key, "float_width")
+        XCTAssertEqual(result.diagnostics[7].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[7].line, 10)
+        XCTAssertEqual(result.diagnostics[7].key, "float_height")
+        XCTAssertEqual(result.diagnostics[8].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[8].line, 11)
+        XCTAssertEqual(result.diagnostics[8].key, "float_x")
+        XCTAssertEqual(result.diagnostics[9].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[9].line, 12)
+        XCTAssertEqual(result.diagnostics[9].key, "clear_on_open")
+    }
+
+    func testLoadWithDiagnosticsReportsUnreadablePrimaryFile() throws {
+        let path = writeTemp("theme = Dracula")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path)
+        XCTAssertFalse(result.primaryReadable)
+        XCTAssertEqual(result.config, FantasmaConfig())
+        XCTAssertEqual(result.diagnostics.count, 1)
+        XCTAssertEqual(result.diagnostics.first?.kind, .unreadableFile)
+        XCTAssertNil(result.diagnostics.first?.line)
+    }
 }
