@@ -5,6 +5,10 @@
   matching macOS CI run. The install regression runs on Linux as
   `python3 .github/scripts/test-release-install.py`. Set `TMPDIR` to an
   SSD-backed scratch directory on machines that mount `/tmp` as tmpfs.
+- Before filing a launch blocker, compare its completion receipt with
+  open and dependency-blocked work. Search the stable external reference
+  across all bead states before retrying, and record which existing bead
+  already owns the proof in the [roadmap](docs/ROADMAP.md#blocker-routing).
 - Run Swift build and tests and assemble the app bundle on macOS. On the
   release workflow, dispatch `publish=false` from `main` for a signed,
   notarized ZIP. Record the workflow SHA and checksum the inner
