@@ -17,7 +17,7 @@ fail() { echo "fantasma install failed: $*" >&2; exit 1; }
 [ "$(uname -m)" = "arm64" ] || fail "Apple silicon (arm64) only"
 
 command -v python3 >/dev/null || fail "python3 required to resolve the latest release"
-ASSET_URL="$(python3 - <<'PYEOF'
+ASSET_INFO="$(python3 - <<'PYEOF'
 import json, urllib.request
 req = urllib.request.Request(
     "https://api.github.com/repos/andrew-bierman/fantasma/releases/latest",
@@ -25,13 +25,18 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req) as r:
     data = json.load(r)
-for asset in data["assets"]:
-    if asset["name"].endswith(".zip"):
-        print(asset["browser_download_url"])
-        break
+zip_asset = next((a for a in data["assets"] if a["name"].endswith(".zip")), None)
+if zip_asset is not None:
+    sha_name = f"{zip_asset['name']}.sha256"
+    sha_asset = next((a for a in data["assets"] if a["name"] == sha_name), None)
+    print(zip_asset["browser_download_url"])
+    print(sha_asset["browser_download_url"] if sha_asset else "")
 PYEOF
 )"
+ASSET_URL="$(printf '%s\n' "$ASSET_INFO" | sed -n '1p')"
+CHECKSUM_URL="$(printf '%s\n' "$ASSET_INFO" | sed -n '2p')"
 [ -n "$ASSET_URL" ] || fail "could not resolve the latest release asset"
+[ -n "$CHECKSUM_URL" ] || fail "could not resolve release checksum asset"
 
 TMP="$(mktemp -d)"
 STAGE=""
@@ -63,7 +68,21 @@ cleanup() {
 trap cleanup EXIT
 echo "Downloading $ASSET_URL"
 curl -fsSL "$ASSET_URL" -o "$TMP/fantasma.zip" || fail "download failed"
-unzip -q "$TMP/fantasma.zip" -d "$TMP"
+curl -fsSL "$CHECKSUM_URL" -o "$TMP/fantasma.zip.sha256" || fail "checksum download failed"
+
+EXPECTED_SHA="$(awk 'NR==1 { print $1 }' "$TMP/fantasma.zip.sha256" | tr 'A-F' 'a-f')"
+printf '%s' "$EXPECTED_SHA" | grep -Eq '^[0-9a-f]{64}$' || fail "invalid release checksum"
+
+if command -v shasum >/dev/null; then
+  ACTUAL_SHA="$(shasum -a 256 "$TMP/fantasma.zip" | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+elif command -v sha256sum >/dev/null; then
+  ACTUAL_SHA="$(sha256sum "$TMP/fantasma.zip" | awk '{ print $1 }' | tr 'A-F' 'a-f')"
+else
+  fail "shasum or sha256sum required to verify release checksum"
+fi
+[ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail "checksum mismatch"
+
+unzip -q "$TMP/fantasma.zip" -d "$TMP" || fail "archive extraction failed"
 
 # Find the app in the archive.
 APP_SRC=""
