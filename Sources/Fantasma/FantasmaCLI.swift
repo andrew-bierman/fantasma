@@ -4,37 +4,89 @@ import GhosttyTheme
 
 /// The binary doubles as a CLI (mirroring Ghostty's `+action` convention):
 /// `fantasma +new-window`, `+toggle-float`, `+show-config`, `+list-themes`,
-/// `+settings`, `+reload-config`. Actions are posted over DistributedNotificationCenter
-/// to the running instance, or handled locally and printed when no instance
-/// is needed.
+/// `+settings`, `+reload-config`, `+verify-bundle`, `+help` (or `--help` / `-h`).
+/// Actions are posted over DistributedNotificationCenter to the running
+/// instance, or handled locally and printed when no instance is needed.
 enum FantasmaCLI {
-    static let actions = ["+new-window", "+toggle-float", "+settings", "+show-config", "+list-themes", "+reload-config", "+verify-bundle"]
+    static let actions = ["+new-window", "+toggle-float", "+settings", "+show-config", "+list-themes", "+reload-config", "+verify-bundle", "+help"]
+    private static let helpFlags: Set<String> = ["+help", "--help", "-h"]
 
-    /// Returns true when the arguments name a CLI action (caller should not
-    /// continue into the app).
-    static func handle(_ arguments: [String]) -> Bool {
+    static func isHelpRequest(_ arguments: [String]) -> Bool {
+        arguments.contains(where: { helpFlags.contains($0) })
+    }
+
+    static func usageText() -> String {
+        """
+        Usage: fantasma [<action> | <flag>]
+
+        Actions:
+          +toggle-float    Summon or dismiss the floating terminal
+          +new-window      Open a new normal terminal window
+          +settings        Open the Settings window
+          +show-config     Print resolved configuration (diagnostics on stderr)
+          +list-themes     List bundled Ghostty theme names
+          +reload-config   Reload configuration in the running instance
+          +verify-bundle   Verify packaged Ghostty resources inside Fantasma.app
+          +help            Show this help message
+
+        Flags & Aliases:
+          --help, -h       Show this help message
+          --new-window     Alias for +new-window
+          --width <n>      One-shot float width override (with +toggle-float)
+          --height <n>     One-shot float height override (with +toggle-float)
+          --x <n>          One-shot float X coordinate override (with +toggle-float)
+          --y <n>          One-shot float Y coordinate override (with +toggle-float)
+        """
+    }
+
+    /// Returns `nil` when the arguments should launch the GUI app, or an
+    /// exit status (`0` or `1`) when handled as a CLI command.
+    static func handle(
+        _ arguments: [String],
+        configPath: String? = nil,
+        ghosttyPath: String? = nil,
+        stdout: (String) -> Void = { print($0) },
+        stderr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+    ) -> Int32? {
+        if isHelpRequest(arguments) {
+            stdout(usageText())
+            return 0
+        }
         guard let action = arguments.first, actions.contains(action) else {
-            return false
+            return nil
         }
         switch action {
         case "+new-window":
             post(.fantasmaNewWindow)
+            return 0
         case "+toggle-float":
             post(.fantasmaToggleFloat)
+            return 0
         case "+settings":
             post(.fantasmaOpenSettings)
+            return 0
         case "+reload-config":
             post(.fantasmaReloadConfig)
+            return 0
         case "+show-config":
-            printShowConfig()
+            return printShowConfig(
+                configPath: configPath,
+                ghosttyPath: ghosttyPath,
+                stdout: stdout,
+                stderr: stderr
+            )
         case "+list-themes":
-            printThemes()
+            printThemes(stdout: stdout)
+            return 0
         case "+verify-bundle":
             MainActor.assumeIsolated { verifyBundle() }
+            return 0
+        case "+help":
+            stdout(usageText())
+            return 0
         default:
-            break
+            return 0
         }
-        return true
     }
 
     @MainActor
@@ -69,8 +121,18 @@ enum FantasmaCLI {
         )
     }
 
-    private static func printShowConfig() {
-        let config = FantasmaConfigLoader.load()
+    private static func printShowConfig(
+        configPath: String?,
+        ghosttyPath: String?,
+        stdout: (String) -> Void,
+        stderr: (String) -> Void
+    ) -> Int32 {
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: configPath, ghosttyPath: ghosttyPath)
+        let config = result.config
+        let resolvedPath = ((configPath ?? FantasmaConfigLoader.defaultPath) as NSString).expandingTildeInPath
+        for diagnostic in result.diagnostics {
+            stderr(formatDiagnostic(diagnostic, path: resolvedPath))
+        }
         var lines = [
             "theme = \(config.theme)",
             "font_size = \(config.fontSize)",
@@ -90,12 +152,21 @@ enum FantasmaCLI {
         if let x = config.floatX { lines.append("float_x = \(x)") }
         if let y = config.floatY { lines.append("float_y = \(y)") }
         if !config.hotkey.isEmpty { lines.append("hotkey = \(config.hotkey)") }
-        print(lines.joined(separator: "\n"))
+        stdout(lines.joined(separator: "\n"))
+        return result.primaryReadable ? 0 : 1
     }
 
-    private static func printThemes() {
+    private static func formatDiagnostic(_ diagnostic: ConfigDiagnostic, path: String) -> String {
+        let severity = diagnostic.kind == .unreadableFile ? "error" : "warning"
+        if let line = diagnostic.line {
+            return "\(path):\(line): \(severity): \(diagnostic.message)"
+        }
+        return "\(path): \(severity): \(diagnostic.message)"
+    }
+
+    private static func printThemes(stdout: (String) -> Void) {
         for definition in GhosttyThemeCatalog.search("").sorted(by: { $0.name < $1.name }) {
-            print(definition.name)
+            stdout(definition.name)
         }
     }
 }

@@ -1,12 +1,16 @@
 import AppKit
 import GhosttyTheme
 
-// CLI routing runs before any app state is touched: `+actions` print or
-// post to the running instance and exit; anything else launches the app.
-// `--new-window` and `--pin` remain as quiet aliases.
+// CLI routing runs before any app state is touched: `+actions` and help flags
+// print or post to the running instance and exit; anything else launches the app.
+// `--new-window` remains as a quiet alias for `+new-window`.
 var arguments = CommandLine.arguments
 if let index = arguments.firstIndex(of: "--new-window") {
     arguments[index] = "+new-window"
+}
+let cliArguments = Array(arguments.dropFirst())
+if FantasmaCLI.isHelpRequest(cliArguments), let exitCode = FantasmaCLI.handle(cliArguments) {
+    exit(exitCode)
 }
 // One-shot frame override for the next float summon:
 //   fantasma +toggle-float --width 500 --height 320 --x 100 --y 80
@@ -30,11 +34,11 @@ if let file = pendingFrameFile {
     }.joined(separator: "\n")
     try? text.write(toFile: file, atomically: true, encoding: .utf8)
 }
-if FantasmaCLI.handle(Array(arguments.dropFirst())) {
+if let exitCode = FantasmaCLI.handle(cliArguments) {
     // deliverImmediately queues the post at notifyd before this returns;
     // a short settle still beats the old 250 ms on every scripted call.
     usleep(20_000)
-    exit(0)
+    exit(exitCode)
 } else {
     MainActor.assumeIsolated {
         let app = NSApplication.shared
