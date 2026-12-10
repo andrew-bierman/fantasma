@@ -5,6 +5,13 @@
   matching macOS CI run. The install regression runs on Linux as
   `python3 .github/scripts/test-release-install.py`. Set `TMPDIR` to an
   SSD-backed scratch directory on machines that mount `/tmp` as tmpfs.
+- The [installer fixture](.github/scripts/test-release-install.py) uses
+  synthetic assets and stubs release URL resolution. It can pass while the
+  [root installer](install.sh) cannot find a sidecar on the live release.
+  Check the live GitHub asset names for the ZIP and its matching
+  `.zip.sha256` before reporting installer readiness. Record the tag's
+  commit SHA and match the published ZIP's digest to the sidecar and the
+  publishing run's inner ZIP.
 - Run Swift build and tests and assemble the app bundle on macOS. On the
   release workflow, dispatch `publish=false` from `main` for a signed,
   notarized ZIP. Record the workflow SHA and checksum the inner
