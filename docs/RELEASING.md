@@ -177,6 +177,11 @@ Run this Bash block on Linux or macOS with authenticated `gh`, `jq`, Git,
 intend to verify. The block uses a temporary directory under `TMPDIR` or
 `~/.cache/fantasma` and reads the two public repositories.
 
+The automatic cask comparison reads one-line stanzas with double-quoted
+values and no trailing comments. It expands `#{version}` in the URL and app
+path and expects `binary "path", target: "name"`. If it cannot read a stanza,
+use the manual comparison below.
+
 ```bash
 (
   set -euo pipefail
@@ -245,22 +250,38 @@ intend to verify. The block uses a temporary directory under `TMPDIR` or
   printf 'Tap: %s at %s\n' "$tap_ref" "$tap_sha"
   cask="$(curl -fsSL "https://raw.githubusercontent.com/$tap/$tap_sha/Casks/fantasma.rb")"
   cask_field() {
-    sed -En "s/^[[:space:]]*$1 \"([^\"]+)\"[[:space:]]*$/\1/p" <<< "$cask"
+    local field="$1" pattern="$2" replacement="$3" value
+    value="$(sed -En "s/^[[:space:]]*$field[[:space:]]+$pattern[[:space:]]*$/$replacement/p" <<< "$cask")"
+    [[ -n "$value" && "$value" != *$'\n'* ]] ||
+      fail "cannot read the cask $field stanza in the supported format. Compare it manually at tap commit $tap_sha"
+    printf '%s\n' "$value"
   }
-  cask_version="$(cask_field version)"
-  cask_url="$(cask_field url)"
-  cask_app="$(cask_field app)"
+  quoted='"([^"]+)"'
+  cask_version="$(cask_field version "$quoted" '\1')"
+  cask_url="$(cask_field url "$quoted" '\1')"
+  cask_digest="$(cask_field sha256 "$quoted" '\1')"
+  cask_app="$(cask_field app "$quoted" '\1')"
+  cask_binary="$(cask_field binary "$quoted,[[:space:]]*target:[[:space:]]+$quoted" '\1 -> \2')"
   version_token='#{version}'
   [[ "$cask_version" == "$version" ]] || fail "cask version is $cask_version, expected $version"
   [[ "${cask_url//$version_token/$cask_version}" == "$url" ]] || fail "cask URL differs from the ZIP asset URL"
-  [[ "$(cask_field sha256)" == "$digest" ]] || fail "cask SHA-256 differs from the downloaded ZIP"
+  [[ "$cask_digest" == "$digest" ]] || fail "cask SHA-256 differs from the downloaded ZIP"
   [[ "${cask_app//$version_token/$cask_version}" == "$app" ]] || fail "cask app path differs from the ZIP layout"
-  sed -E 's/^[[:space:]]*//' <<< "$cask" |
-    grep -Fx 'binary "#{appdir}/Fantasma.app/Contents/MacOS/Fantasma", target: "fantasma"' ||
+  [[ "$cask_binary" == '#{appdir}/Fantasma.app/Contents/MacOS/Fantasma -> fantasma' ]] ||
     fail "cask binary path or target differs from Fantasma.app and fantasma"
   printf 'Artifact comparison passed for %s\n' "$tag"
 )
 ```
+
+#### Compare a cask manually
+
+Open `Casks/fantasma.rb` at the printed tap commit. Compare its version with
+the release tag's version and its expanded URL with the printed asset URL.
+Compare its SHA-256 with the printed ZIP digest. Confirm that its app path
+inside the ZIP expands to `Fantasma-<VERSION>/Fantasma.app` and that the binary
+stanza links `Fantasma.app/Contents/MacOS/Fantasma` in the configured app
+directory as `fantasma`. Record the tap commit and a manual comparison pass
+only after checking every value.
 
 ### Verify a Homebrew install or upgrade
 
@@ -268,18 +289,22 @@ On a supported Apple silicon Mac, use a dedicated test installation. Refresh
 Homebrew, locate the tap, and record the host details and checkout revision.
 Confirm the checkout's origin and cask match the remote revision and ZIP you
 just checked. If the tap advanced, repeat the comparison for the release now
-served by the tap before installing.
+served by the tap before installing. If `brew tap` or `brew update` fails,
+resolve the error and rerun the refresh before installing.
 
 ```bash
-uname -m
-sw_vers -productVersion
-brew --version
-brew tap andrew-bierman/tap
-brew update
-tap_dir="$(brew --repository andrew-bierman/tap)"
-git -C "$tap_dir" remote get-url origin
-git -C "$tap_dir" rev-parse HEAD
-cat "$tap_dir/Casks/fantasma.rb"
+(
+  set -euo pipefail
+  uname -m
+  sw_vers -productVersion
+  brew --version
+  brew tap andrew-bierman/tap
+  brew update
+  tap_dir="$(brew --repository andrew-bierman/tap)"
+  git -C "$tap_dir" remote get-url origin
+  git -C "$tap_dir" rev-parse HEAD
+  cat "$tap_dir/Casks/fantasma.rb"
+)
 ```
 
 Expect `arm64` and macOS 14 or later. Choose `install` for a fresh test host
@@ -328,6 +353,7 @@ release. [Homebrew command reference](https://docs.brew.sh/Manpage)
 | Finding | Read-only recheck and next step |
 | --- | --- |
 | Exact ZIP missing or download fails | Recheck the tag's asset list and retry the exact public URL. If the asset is missing or defective, save the evidence and escalate to the release owner under the immutable-tag procedure above. |
+| A cask stanza cannot be read automatically | Follow the [manual comparison](#compare-a-cask-manually) at the printed tap commit. Record a pass only if all values match. |
 | Cask declares an older version | Resolve the tap default branch again. If it is still stale, give the tap maintainer the verified tag, ZIP URL and computed digest. |
 | Cask resolves to the wrong URL | Compare the expanded URL with the exact entry in the asset list. Have the tap maintainer correct the cask, then verify the same release again. |
 | SHA-256 differs or the listed sidecar fails | Download the exact ZIP and any listed sidecar again. If the ZIP matches the release but the cask pin differs, have the tap maintainer correct the pin. Escalate a release digest or sidecar mismatch to the release owner. |
