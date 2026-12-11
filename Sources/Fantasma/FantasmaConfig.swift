@@ -28,35 +28,63 @@ struct FantasmaConfig: Equatable {
     var rememberFrame = true
 }
 
+struct ConfigDiagnostic: Equatable {
+    enum Kind: String, Equatable {
+        case unreadableFile
+        case missingSeparator
+        case emptyKey
+        case emptyValue
+        case unknownKey
+        case invalidValue
+    }
+
+    let line: Int?
+    let kind: Kind
+    let key: String?
+    let message: String
+}
+
+struct FantasmaConfigLoadResult: Equatable {
+    let config: FantasmaConfig
+    let primaryReadable: Bool
+    let diagnostics: [ConfigDiagnostic]
+}
+
 enum FantasmaConfigLoader {
     static let defaultPath = "~/.config/fantasma/fantasma.conf"
     static let ghosttyPath = "~/.config/ghostty/config"
 
-    /// Expands the tilde-prefixed default path and creates the file with a
+    /// Default commented configuration template written when creating a new
+    /// `fantasma.conf` file.
+    static func defaultTemplateText() -> String {
+        """
+        # fantasma configuration
+        # theme = Dracula          # any bundled catalog name
+        # font_size = 13
+        # padding = 8
+        # clear_on_open = true     # false keeps the float's shell alive
+        # copy_on_select = true
+        # normal_title_bar = true  # false hides normal windows' title bar
+        # menu_bar_icon = true      # false hides Fantasma's menu bar icon
+        # float_width = 560
+        # float_height = 360
+        # float_x = 200            # omitted: centered horizontally
+        # float_y = 110            # omitted: 110pt from the top
+        # link_url = true          # false: links still render but cmd-click never opens
+        # remember_frame = true    # false: float always places from config/defaults
+        """
+    }
+
+    /// Expands the tilde-prefixed path and creates the file with a
     /// commented template when absent so Finder can reveal it.
-    static func ensureDefaultFile() throws -> URL {
-        let resolved = (defaultPath as NSString).expandingTildeInPath
+    static func ensureDefaultFile(path: String = defaultPath) throws -> URL {
+        let resolved = (path as NSString).expandingTildeInPath
         if !FileManager.default.fileExists(atPath: resolved) {
             try FileManager.default.createDirectory(
                 atPath: (resolved as NSString).deletingLastPathComponent,
                 withIntermediateDirectories: true
             )
-            try """
-            # fantasma configuration
-            # theme = Dracula          # any bundled catalog name
-            # font_size = 13
-            # padding = 8
-            # clear_on_open = true     # false keeps the float's shell alive
-            # copy_on_select = true
-            # normal_title_bar = true  # false hides normal windows' title bar
-            # menu_bar_icon = true      # false hides Fantasma's menu bar icon
-            # float_width = 560
-            # float_height = 360
-            # float_x = 200            # omitted: centered horizontally
-            # float_y = 110            # omitted: 110pt from the top
-            # link_url = true          # false: links still render but cmd-click never opens
-            # remember_frame = true    # false: float always places from config/defaults
-            """.write(toFile: resolved, atomically: true, encoding: .utf8)
+            try defaultTemplateText().write(toFile: resolved, atomically: true, encoding: .utf8)
         }
         return URL(fileURLWithPath: resolved)
     }
@@ -103,10 +131,23 @@ enum FantasmaConfigLoader {
     /// silently applying defaults.
     static func loadWithStatus(path: String? = nil, ghosttyPath: String? = nil)
         -> (config: FantasmaConfig, primaryReadable: Bool) {
+        let result = loadWithDiagnostics(path: path, ghosttyPath: ghosttyPath)
+        return (result.config, result.primaryReadable)
+    }
+
+    /// Load configuration together with readability status and 1-based
+    /// diagnostics for `fantasma.conf`. Unknown Ghostty directives are
+    /// dropped silently without emitting diagnostics.
+    static func loadWithDiagnostics(path: String? = nil, ghosttyPath: String? = nil)
+        -> FantasmaConfigLoadResult {
         var values: [String: String] = [:]
         merge_ghostty(into: &values, path: ghosttyPath)
-        let primaryReadable = merge_fantasma(into: &values, path: path)
-        return (resolve(values), primaryReadable)
+        let (primaryReadable, diagnostics) = merge_fantasma(into: &values, path: path)
+        return FantasmaConfigLoadResult(
+            config: resolve(values),
+            primaryReadable: primaryReadable,
+            diagnostics: diagnostics
+        )
     }
 
     // MARK: - Layers
@@ -114,20 +155,32 @@ enum FantasmaConfigLoader {
     /// Returns false only when the primary file exists but could not be
     /// read — a transient failure the caller may want to distinguish from
     /// a missing file (which is a legitimate "use defaults").
-    @discardableResult
-    private static func merge_fantasma(into values: inout [String: String], path: String?) -> Bool {
+    private static func merge_fantasma(
+        into values: inout [String: String],
+        path: String?
+    ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic]) {
         let resolved = ((path ?? defaultPath) as NSString).expandingTildeInPath
-        guard FileManager.default.fileExists(atPath: resolved) else { return true }
-        guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else { return false }
-        mergeLines(text, into: &values)
-        return true
+        guard FileManager.default.fileExists(atPath: resolved) else { return (true, []) }
+        guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else {
+            return (
+                false,
+                [ConfigDiagnostic(
+                    line: nil,
+                    kind: .unreadableFile,
+                    key: nil,
+                    message: "Could not read config file at \(resolved)"
+                )]
+            )
+        }
+        let diagnostics = parseLines(text, into: &values, validateFantasmaKeys: true)
+        return (true, diagnostics)
     }
 
     private static func merge_ghostty(into values: inout [String: String], path: String?) {
         let resolved = ((path ?? ghosttyPath) as NSString).expandingTildeInPath
         guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else { return }
         var ghosttyValues: [String: String] = [:]
-        mergeLines(text, into: &ghosttyValues)
+        _ = parseLines(text, into: &ghosttyValues, validateFantasmaKeys: false)
         // Map recognized Ghostty keys onto Fantasma's names; unrecognized
         // directives are dropped.
         let keyMap = [
@@ -145,13 +198,70 @@ enum FantasmaConfigLoader {
         }
     }
 
+    private static let knownKeys: Set<String> = [
+        "theme",
+        "font_size",
+        "padding",
+        "clear_on_open",
+        "copy_on_select",
+        "font_family",
+        "float_width",
+        "float_height",
+        "float_x",
+        "float_y",
+        "normal_title_bar",
+        "menu_bar_icon",
+        "hotkey",
+        "theme_light",
+        "theme_dark",
+        "link_url",
+        "remember_frame",
+    ]
+
+    private static func isValidValue(_ value: String, for key: String) -> Bool {
+        switch key {
+        case "font_size":
+            return positiveInt(value, minimum: 1) != nil
+        case "padding":
+            return nonNegativeInt(value) != nil
+        case "float_width":
+            return positiveInt(value, minimum: 200) != nil
+        case "float_height":
+            return positiveInt(value, minimum: 150) != nil
+        case "float_x", "float_y":
+            return Int(value) != nil
+        case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame":
+            return bool(value) != nil
+        default:
+            return true
+        }
+    }
+
     /// Parses `key = value` lines, skipping blanks and `#` comments. Ghostty
     /// directives that take no value or multi-token values we don't model
     /// still parse as strings; unknown keys are dropped at resolve time.
-    private static func mergeLines(_ text: String, into values: inout [String: String]) {
-        for rawLine in text.split(whereSeparator: \.isNewline) {
+    private static func parseLines(
+        _ text: String,
+        into values: inout [String: String],
+        validateFantasmaKeys: Bool
+    ) -> [ConfigDiagnostic] {
+        var diagnostics: [ConfigDiagnostic] = []
+        let rawLines = text.split(whereSeparator: \.isNewline, omittingEmptySubsequences: false)
+        for (index, rawLine) in rawLines.enumerated() {
+            let lineNumber = index + 1
             let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("#"), let separator = line.firstIndex(of: "=") else {
+            guard !line.isEmpty, !line.hasPrefix("#") else {
+                continue
+            }
+            guard let separator = line.firstIndex(of: "=") else {
+                if validateFantasmaKeys {
+                    diagnostics.append(ConfigDiagnostic(
+                        line: lineNumber,
+                        kind: .missingSeparator,
+                        key: nil,
+                        message: "Line \(lineNumber): expected 'key = value'"
+                    ))
+                }
                 continue
             }
             let key = keyNormalize(line[..<separator].trimmingCharacters(in: .whitespaces))
@@ -162,9 +272,51 @@ enum FantasmaConfigLoader {
                (value.hasPrefix("'") && value.hasSuffix("'")) {
                 value = String(value.dropFirst().dropLast())
             }
-            guard !key.isEmpty, !value.isEmpty else { continue }
+            if key.isEmpty {
+                if validateFantasmaKeys {
+                    diagnostics.append(ConfigDiagnostic(
+                        line: lineNumber,
+                        kind: .emptyKey,
+                        key: nil,
+                        message: "Line \(lineNumber): empty key before '='"
+                    ))
+                }
+                continue
+            }
+            if value.isEmpty {
+                if validateFantasmaKeys {
+                    diagnostics.append(ConfigDiagnostic(
+                        line: lineNumber,
+                        kind: .emptyValue,
+                        key: key,
+                        message: "Line \(lineNumber): empty value for '\(key)'"
+                    ))
+                }
+                continue
+            }
+            if validateFantasmaKeys {
+                guard knownKeys.contains(key) else {
+                    diagnostics.append(ConfigDiagnostic(
+                        line: lineNumber,
+                        kind: .unknownKey,
+                        key: key,
+                        message: "Line \(lineNumber): unknown key '\(key)'"
+                    ))
+                    continue
+                }
+                guard isValidValue(value, for: key) else {
+                    diagnostics.append(ConfigDiagnostic(
+                        line: lineNumber,
+                        kind: .invalidValue,
+                        key: key,
+                        message: "Line \(lineNumber): invalid value '\(value)' for '\(key)'"
+                    ))
+                    continue
+                }
+            }
             values[key] = value
         }
+        return diagnostics
     }
 
     /// Fantasma keys are already snake_case; Ghostty keys are dash-case and

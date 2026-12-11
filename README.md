@@ -79,12 +79,15 @@ scrollback search.
 **CLI** — the binary doubles as a Ghostty-style action CLI:
 
 ```bash
-fantasma +toggle-float      # summon/dismiss the overlay
-fantasma +new-window        # open a tiled window
-fantasma +settings          # open Settings in the running app
-fantasma +show-config       # print the resolved configuration
-fantasma +list-themes       # list bundled theme names
-fantasma +reload-config     # re-read the config file
+fantasma +toggle-float                              # summon/dismiss the overlay
+fantasma +toggle-float --width 500 --height 320 --x 100 --y 80  # one-shot frame override
+fantasma +new-window                                # open a tiled window (alias: --new-window)
+fantasma +settings                                  # open Settings in the running app
+fantasma +show-config                               # print the resolved configuration
+fantasma +list-themes                               # list bundled theme names
+fantasma +reload-config                             # re-read the config file
+fantasma +verify-bundle                             # verify Ghostty resources in Fantasma.app
+fantasma +help                                      # print CLI usage (aliases: --help, -h)
 ```
 
 **Keys**: ⌘W dismiss/close · ⌘Q quit · ⌘F find · ⌘= / ⌘- / ⌘0 font zoom ·
@@ -102,10 +105,12 @@ reload. Floater size and placement changes apply on relaunch. **Show Config
 in Finder** reveals the file for manual editing.
 
 `~/.config/fantasma/fantasma.conf` — `key = value` lines, `#` comments,
-unknown keys ignored, read at launch. Fantasma also imports recognized keys
-from your existing Ghostty config (`~/.config/ghostty/config`): `theme`,
-`font-size`, `window-padding-x`, `copy-on-select`, `font-family`. fantasma.conf
-values win.
+read at launch. Unknown or invalid keys in `fantasma.conf` fall back to
+defaults and emit diagnostics on `fantasma +show-config`. Fantasma also
+imports recognized keys from your existing Ghostty config
+(`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
+`copy-on-select`, `font-family`; unknown Ghostty directives are ignored, and
+`fantasma.conf` values win.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
