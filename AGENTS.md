@@ -19,5 +19,15 @@
 - Use `FANTASMA_APP=/absolute/path/to/Fantasma.app scripts/smoke.sh` in a
   dedicated Mac test session with Accessibility permission. The script
   terminates Fantasma at setup and cleanup.
+- Compare the live release asset list with the exact installer revision
+  before filing distribution work. The v0.4.14 ZIP matches the GitHub
+  digest and publishing artifact, while the offline main installer fixture
+  supplies a checksum sidecar that v0.4.14 never published. Check whether
+  an existing tracker covers the same deliverable and candidate before
+  adding a new item. In this case `ft-5zm7z` already covers the ZIP and
+  sidecar for a replacement release and depends on preflight `ft-uf78n`.
+  [v0.4.14 assets](https://github.com/andrew-bierman/fantasma/releases/tag/v0.4.14) ·
+  [Installer fixture](.github/scripts/test-release-install.py) ·
+  [Distribution tracker](docs/ROADMAP.md#published-distribution-verification)
 - Follow the [release guide](docs/RELEASING.md) and track launch gates in
   the [roadmap](docs/ROADMAP.md).

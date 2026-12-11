@@ -20,11 +20,23 @@ Use macOS 14 or later.
 
 - **Signed ZIP.** Download `Fantasma-<version>-arm64.zip` from Releases. Extract
   it, move `Fantasma.app` to `/Applications` or `~/Applications`, and open it.
+  Set `installed_app` to the actual installed path and run the bundled CLI.
+
+  ```bash
+  installed_app="/Applications/Fantasma.app"  # Adjust to the installed path.
+  "$installed_app/Contents/MacOS/Fantasma" +list-themes
+  ```
+
+  Attach the printed theme list to the clean-install receipt.
   [Latest release](https://github.com/andrew-bierman/fantasma/releases/latest)
-- **Root installer.** With Bash, Python 3, `curl` and `unzip` available, run the
-  command below. It fetches the latest GitHub release, installs and opens the
-  app in `~/Applications`, and links the CLI in `~/.local/bin`. Add that
-  directory to `PATH` to invoke `fantasma` by name.
+- **Root installer.** The installer on `main` requires the latest GitHub
+  release to provide the signed ZIP and its matching `.zip.sha256` sidecar.
+  The v0.4.14 release has only the ZIP. Use the signed ZIP instructions above
+  for that release. Once both assets are available, the command below uses
+  Bash, Python 3, `curl`, `unzip`, and `shasum` or `sha256sum` to verify the
+  archive and install and open the app. The default destination is
+  `/Applications` when writable and `~/Applications` otherwise. Add
+  `~/.local/bin` to `PATH` for the installed CLI link.
 - **Homebrew.** With Homebrew installed, run
   `brew install --cask andrew-bierman/tap/fantasma`. The tap's `0.4.14` cask
   points to the same ZIP and SHA-256 as the v0.4.14 release.
@@ -53,33 +65,40 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
    environment owner handles any required approval or credential repair.
    Confirm the run's full SHA matches the candidate and that the
    `Fantasma-<version>-arm64` Actions artifact contains
-   `Fantasma-<version>-arm64.zip`. Record the run URL, artifact name and
-   SHA-256 of the inner ZIP. [Release workflow](../.github/workflows/release.yml)
-3. On an authorized Apple silicon Mac, place the downloaded inner ZIP in an
-   empty test directory. Set `version` to the candidate's `VERSION` and run
-   the checks below. Record the digest and command results. The workflow
+   `Fantasma-<version>-arm64.zip` and its `.zip.sha256` sidecar. Download both
+   files from that same artifact. Record the run URL, full run SHA, and
+   artifact name. [Release workflow](../.github/workflows/release.yml)
+3. On an authorized Apple silicon Mac, place both files in an empty test
+   directory. From that directory, set `version` to the candidate's
+   `VERSION` and verify the checksum before extracting the ZIP.
+
+   ```bash
+   zip="Fantasma-${version}-arm64.zip"
+   shasum -a 256 -c "$zip.sha256" && shasum -a 256 "$zip"
+   ```
+
+   Continue only after the check succeeds and prints `OK` for the ZIP.
+   Record the check output and ZIP digest with the full run SHA. The workflow
    checks Gatekeeper against the signed app before packaging and checks the
    signature, staple and bundle on the extracted app. Run Gatekeeper on the
-   extracted app too.
+   extracted app too. Record the command results.
 
-```bash
-zip="Fantasma-${version}-arm64.zip"
-shasum -a 256 "$zip"
-mkdir -p extracted
-ditto -x -k "$zip" extracted
-app="$PWD/extracted/Fantasma-${version}/Fantasma.app"
-codesign --verify --deep --strict "$app"
-syspolicy_check distribution "$app"
-xcrun stapler validate "$app"
-"$app/Contents/MacOS/Fantasma" +verify-bundle
-/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist"
-```
+   ```bash
+   mkdir -p extracted
+   ditto -x -k "$zip" extracted
+   app="$PWD/extracted/Fantasma-${version}/Fantasma.app"
+   codesign --verify --deep --strict "$app"
+   syspolicy_check distribution "$app"
+   xcrun stapler validate "$app"
+   "$app/Contents/MacOS/Fantasma" +verify-bundle
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist"
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+   /usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist"
+   ```
 
-Expect bundle ID `com.andrewbierman.fantasma` and both version fields equal
-to `VERSION`. If `syspolicy_check` is unavailable on the test Mac, use a
-supported Mac for that distribution check and record the OS used for each test.
+   Expect bundle ID `com.andrewbierman.fantasma` and both version fields equal
+   to `VERSION`. If `syspolicy_check` is unavailable on the test Mac, use a
+   supported Mac for that distribution check and record the OS used for each test.
 
 4. Install the extracted app by the ZIP path above and launch it from the
    installed location. Verify a terminal opens, accepts input, and responds
@@ -135,11 +154,12 @@ merged commit with an unused `VERSION`.
    `publish` checked. The CLI equivalent is
    `gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f publish=true`.
    This dispatch rebuilds from the selected main SHA. Expect tag
-   `v<VERSION>` and asset `Fantasma-<VERSION>-arm64.zip`.
+   `v<VERSION>` and assets `Fantasma-<VERSION>-arm64.zip` and
+   `Fantasma-<VERSION>-arm64.zip.sha256`.
 3. After success, fetch tags and compare
    `git rev-parse "v$version^{commit}"` with the approved full SHA and the
    publish run's SHA. Download the ZIP from the new release and compare its
-   SHA-256 with both the GitHub release asset digest and the inner ZIP from
+   SHA-256 with the sidecar, the GitHub release asset digest, and the inner ZIP from
    the **publishing** run. Signing and packaging can produce different
    bytes on the earlier dry run. Repeat the extracted-app checks and a
    fresh install and launch of the published asset. If distributing through
