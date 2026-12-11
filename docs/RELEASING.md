@@ -81,24 +81,27 @@ Expect bundle ID `com.andrewbierman.fantasma` and both version fields equal
 to `VERSION`. If `syspolicy_check` is unavailable on the test Mac, use a
 supported Mac for that distribution check and record the OS used for each test.
 
-4. Install the extracted app by the ZIP path above and launch it from the
-   installed location. Verify a terminal opens, accepts input, and responds
-   to a simple shell command. Record the installed path, version, Mac model,
-   macOS version, and result. Check out the candidate SHA in a Fantasma
-   source checkout. From the checkout root, run
-   `FANTASMA_APP=/absolute/path/to/Fantasma.app scripts/smoke.sh` with the
-   absolute installed path you recorded. Use a dedicated Mac test session
-   with Accessibility permission for the test terminal and no other
-   Fantasma work in progress. The script terminates Fantasma processes at
-   setup and cleanup. Capture `SMOKE OK` or the failing step.
-5. After the script finishes, open the installed app again and press Cmd+,
-   to open **Settings**. In **Floater**, enable **Keep shell when hidden**
-   and click **Save**. Cmd+W ends the floater's shell with the default
-   setting. Bring the floater back with the configured summon shortcut or
-   reopen the same installed app in Finder. From a separate terminal, you
-   can also run `open "/absolute/path/to/Fantasma.app"` with the installed
-   path recorded in step 4. In Bash or Zsh, run these commands by pressing
-   Return. Save the printed marker.
+4. Follow the [local GUI and Accessibility smoke runbook](local-gui-smoke.md).
+   Install the extracted app by the ZIP path above and back up config and
+   state as directed before the first candidate launch. Launch from the
+   installed location and verify that a terminal opens, accepts input, and
+   responds to a simple shell command. Record the installed path, version,
+   Mac model, macOS version, and result. Use the Bash session from runbook
+   setup at the candidate SHA, with `app` set to the recorded absolute
+   installed path. Capture `SMOKE OK` or the failing step and finish the
+   runbook's manual checks before starting step 5. Keep the backup and
+   restore config and state after step 5.
+5. Start with the installed candidate's floater visible and focused. If
+   already visible, click inside it to focus it. If hidden, summon it with
+   the configured shortcut or run `open "$app"` from the test terminal. If
+   the app has quit, launch the same installed bundle with `open "$app"`.
+   Once the floater has focus, press Command-comma to open **Settings**.
+   In **Floater**, enable **Keep shell when hidden** and click **Save**.
+   Cmd+W ends the floater's shell with the default setting. Bring the
+   floater back with the configured summon shortcut, reopen the same
+   installed app in Finder, or run `open "$app"` from the test terminal.
+   In Bash or Zsh, run these commands by pressing Return. Save the printed
+   marker.
 
    ```bash
    unset fantasma_smoke_marker

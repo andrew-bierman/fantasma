@@ -166,6 +166,9 @@ scripts/smoke.sh          # end-to-end AX loop (needs Accessibility permission)
 scripts/notarize.sh       # optional: Developer ID sign + notarize + staple
 ```
 
+Use the [local GUI and Accessibility smoke runbook](docs/local-gui-smoke.md)
+to test a source-built or packaged app.
+
 Every PR that changes code must bump `VERSION` — a GitHub Action enforces it.
 Releases are cut only from `main`, and tags are immutable.
 
