@@ -143,12 +143,248 @@ merged commit with an unused `VERSION`.
    the **publishing** run. Signing and packaging can produce different
    bytes on the earlier dry run. Repeat the extracted-app checks and a
    fresh install and launch of the published asset. If distributing through
-   Homebrew, update the cask to the published version and ZIP digest and
-   verify the installed cask.
+   Homebrew, follow [Homebrew release and verification](#homebrew-release-and-verification)
+   to confirm the tap and verify the installed cask.
 4. Log the run, tag SHA, asset URL, digest, and Mac result. If a published
    asset is defective, record its failing evidence, preserve the tag, and
    hand the correction to the release owner for a new version and complete
    preflight.
+
+## Homebrew release and verification
+
+Start with the tag and commit from the completed GitHub publication. The
+GitHub Actions publish job attaches the signed ZIP and its checksum sidecar
+to the release. The tap maintainer handles the Homebrew update. A live
+`scripts/release.sh` run attempts to update `Casks/fantasma.rb` only when
+`/tmp/homebrew-tap` exists. It pushes that checkout's configured `origin`
+to `main`. `FANTASMA_TAP` controls the reported tap name, so confirm the
+actual remote. The script's dry run exits before publication and tap edits.
+
+Compare the published release with the cask on the intended tap's remote
+default branch before requesting an edit. If the cask matches, proceed to
+the install check. If an edit is needed, give the tap maintainer the tag,
+exact public ZIP URL, and computed SHA-256. The maintainer updates `version`
+and `sha256` together in `Casks/fantasma.rb` and checks the expanded `url`,
+`app` and `binary` stanzas. Follow the tap's review and write-access rules.
+Record the tap commit or merged PR, then repeat the comparison against the
+remote default branch. A local commit or an open tap PR leaves the handoff
+pending. [Fantasma tap](https://github.com/andrew-bierman/homebrew-tap)
+
+### Compare the public ZIP and cask
+
+Run this Bash block on Linux or macOS with authenticated `gh`, `jq`, Git,
+`curl`, `shasum` and `unzip`. Set `version` to the published version you
+intend to verify. The block uses a temporary directory under `TMPDIR` or
+`~/.cache/fantasma` and reads the two public repositories.
+
+The automatic cask comparison reads one-line stanzas with double-quoted
+values and no trailing comments. It expands `#{version}` in the URL and app
+path and expects `binary "path", target: "name"`. If it cannot read a stanza,
+use the manual comparison below.
+
+```bash
+(
+  set -euo pipefail
+  fail() { printf '%s\n' "Verification failed: $*" >&2; exit 1; }
+
+  version=0.4.14
+  repo=andrew-bierman/fantasma
+  tap=andrew-bierman/homebrew-tap
+  tag="v$version"
+  zip="Fantasma-$version-arm64.zip"
+  app="Fantasma-$version/Fantasma.app"
+  executable="$app/Contents/MacOS/Fantasma"
+
+  scratch_root=${TMPDIR:-"$HOME/.cache/fantasma"}
+  mkdir -p "$scratch_root"
+  scratch="$(mktemp -d "$scratch_root/fantasma-release.XXXXXXXX")"
+  trap 'rm -- "$scratch/$zip" "$scratch/$zip.sha256" 2>/dev/null || true; rmdir "$scratch"' EXIT
+
+  commit="$(gh api "repos/$repo/commits/tags/$tag" --jq .sha)"
+  tagged_version="$(curl -fsSL "https://raw.githubusercontent.com/$repo/$commit/VERSION")"
+  [[ "$tagged_version" == "$version" ]] || fail "VERSION at $commit is $tagged_version"
+  printf 'Tag: %s (%s)\n' "$tag" "$commit"
+
+  release="$(gh release view "$tag" --repo "$repo" --json tagName,assets)"
+  [[ "$(jq -r .tagName <<< "$release")" == "$tag" ]] || fail "wrong release tag"
+  asset_url() {
+    jq -r --arg name "$1" '.assets[] | select(.name == $name) | .url' <<< "$release"
+  }
+  url="$(asset_url "$zip")"
+  [[ -n "$url" ]] || fail "$zip is missing from $tag"
+  printf 'Asset: %s\n' "$url"
+  curl -fsSL "$url" -o "$scratch/$zip" || fail "could not download $zip"
+  digest="$(shasum -a 256 "$scratch/$zip" | awk '{print $1}')"
+  printf 'ZIP SHA-256: %s\n' "$digest"
+  release_digest="$(jq -r --arg name "$zip" \
+    '.assets[] | select(.name == $name) | .digest // empty' <<< "$release")"
+  if [[ -n "$release_digest" ]]; then
+    [[ "$release_digest" == "sha256:$digest" ]] || fail "release asset digest mismatch"
+  fi
+
+  sidecar_url="$(asset_url "$zip.sha256")"
+  if [[ -n "$sidecar_url" ]]; then
+    curl -fsSL "$sidecar_url" -o "$scratch/$zip.sha256" || fail "listed sidecar download failed"
+    awk -v digest="$digest" -v zip="$zip" '
+      NR == 1 && NF == 2 && $1 == digest && ($2 == zip || $2 == "*" zip) { match_found = 1 }
+      END { exit !(NR == 1 && match_found) }
+    ' "$scratch/$zip.sha256" || fail "sidecar ZIP name or SHA-256 mismatch"
+    printf '%s\n' 'Sidecar: name and digest match'
+  else
+    printf '%s\n' 'Sidecar: absent from the release asset list'
+  fi
+
+  unzip -tq "$scratch/$zip" || fail "ZIP integrity check failed"
+  plist="$(unzip -Z -1 "$scratch/$zip" "$app/Contents/Info.plist")" ||
+    fail "missing $app/Contents/Info.plist"
+  [[ "$plist" == "$app/Contents/Info.plist" ]] || fail "unexpected bundle plist path"
+  entry="$(unzip -Z -l "$scratch/$zip" "$executable")" ||
+    fail "missing $executable"
+  awk -v path="$executable" '$NF == path && $1 ~ /^-..x/ { found = 1 }
+    END { exit !found }' <<< "$entry" || fail "$executable lacks execute permission"
+
+  tap_head="$(git ls-remote --symref "https://github.com/$tap.git" HEAD)"
+  tap_ref="$(awk '$1 == "ref:" && $3 == "HEAD" { print $2 }' <<< "$tap_head")"
+  tap_sha="$(awk '$2 == "HEAD" { print $1 }' <<< "$tap_head")"
+  [[ "$tap_ref" == refs/heads/* && -n "$tap_sha" ]] || fail "could not resolve tap default branch"
+  printf 'Tap: %s at %s\n' "$tap_ref" "$tap_sha"
+  cask="$(curl -fsSL "https://raw.githubusercontent.com/$tap/$tap_sha/Casks/fantasma.rb")"
+  cask_field() {
+    local field="$1" pattern="$2" replacement="$3" value
+    value="$(sed -En "s/^[[:space:]]*$field[[:space:]]+$pattern[[:space:]]*$/$replacement/p" <<< "$cask")"
+    [[ -n "$value" && "$value" != *$'\n'* ]] ||
+      fail "cannot read the cask $field stanza in the supported format. Compare it manually at tap commit $tap_sha"
+    printf '%s\n' "$value"
+  }
+  quoted='"([^"]+)"'
+  cask_version="$(cask_field version "$quoted" '\1')"
+  cask_url="$(cask_field url "$quoted" '\1')"
+  cask_digest="$(cask_field sha256 "$quoted" '\1')"
+  cask_app="$(cask_field app "$quoted" '\1')"
+  cask_binary="$(cask_field binary "$quoted,[[:space:]]*target:[[:space:]]+$quoted" '\1 -> \2')"
+  version_token='#{version}'
+  [[ "$cask_version" == "$version" ]] || fail "cask version is $cask_version, expected $version"
+  [[ "${cask_url//$version_token/$cask_version}" == "$url" ]] || fail "cask URL differs from the ZIP asset URL"
+  [[ "$cask_digest" == "$digest" ]] || fail "cask SHA-256 differs from the downloaded ZIP"
+  [[ "${cask_app//$version_token/$cask_version}" == "$app" ]] || fail "cask app path differs from the ZIP layout"
+  [[ "$cask_binary" == '#{appdir}/Fantasma.app/Contents/MacOS/Fantasma -> fantasma' ]] ||
+    fail "cask binary path or target differs from Fantasma.app and fantasma"
+  printf 'Artifact comparison passed for %s\n' "$tag"
+)
+```
+
+#### Compare a cask manually
+
+Open `Casks/fantasma.rb` at the printed tap commit. Compare its version with
+the release tag's version and its expanded URL with the printed asset URL.
+Compare its SHA-256 with the printed ZIP digest. Confirm that its app path
+inside the ZIP expands to `Fantasma-<VERSION>/Fantasma.app` and that the binary
+stanza links `Fantasma.app/Contents/MacOS/Fantasma` in the configured app
+directory as `fantasma`. Record the tap commit and a manual comparison pass
+only after checking every value.
+
+### Verify a Homebrew install or upgrade
+
+On a supported Apple silicon Mac, use a dedicated test installation. Refresh
+Homebrew, locate the tap, and record the host details and checkout revision.
+Confirm the checkout's origin and cask match the remote revision and ZIP you
+just checked. If the tap advanced, repeat the comparison for the release now
+served by the tap before installing. If `brew tap` or `brew update` fails,
+resolve the error and rerun the refresh before installing.
+
+```bash
+(
+  set -euo pipefail
+  uname -m
+  sw_vers -productVersion
+  brew --version
+  brew tap andrew-bierman/tap
+  brew update
+  tap_dir="$(brew --repository andrew-bierman/tap)"
+  git -C "$tap_dir" remote get-url origin
+  git -C "$tap_dir" rev-parse HEAD
+  cat "$tap_dir/Casks/fantasma.rb"
+)
+```
+
+Expect `arm64` and macOS 14 or later. Choose `install` for a fresh test host
+or `upgrade` for a host with an older Fantasma cask. In this Bash block, set
+`version` to the verified release, `action` to the chosen command, and
+`appdir` to the host's configured Homebrew app directory if it differs from
+`/Applications`. For v0.4.14 and other releases supporting `+verify-bundle`,
+run the final command through the verified Homebrew link.
+
+```bash
+(
+  set -euo pipefail
+  version=0.4.14
+  action=install
+  cask=andrew-bierman/tap/fantasma
+  appdir=/Applications
+  [[ "$(uname -m)" == arm64 ]]
+
+  HOMEBREW_NO_AUTO_UPDATE=1 brew "$action" --cask "$cask"
+  info="$(HOMEBREW_NO_AUTO_UPDATE=1 brew info --cask --json=v2 "$cask")"
+  jq '.casks[0] | {available: .version, installed}' <<< "$info"
+  jq -e --arg version "$version" '.casks[0] | .installed == $version' <<< "$info"
+
+  app="$appdir/Fantasma.app"
+  bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+    "$app/Contents/Info.plist")"
+  printf 'Installed app: %s (%s)\n' "$app" "$bundle_version"
+  [[ "$bundle_version" == "$version" ]]
+
+  link="$(brew --prefix)/bin/fantasma"
+  executable="$app/Contents/MacOS/Fantasma"
+  [[ -L "$link" && -x "$link" && "$link" -ef "$executable" ]]
+  printf 'Homebrew CLI: %s -> %s\n' "$link" "$(readlink "$link")"
+  printf 'CLI on PATH: %s\n' "$(command -v fantasma || true)"
+  "$link" +verify-bundle
+)
+```
+
+Record a different `fantasma` on `PATH` separately. For example, the direct
+installer can leave a link in `~/.local/bin`. Mark the tap synced after the
+remote cask, public artifact and Homebrew install checks pass for the same
+release. [Homebrew command reference](https://docs.brew.sh/Manpage)
+
+### Recover a failed check
+
+| Finding | Read-only recheck and next step |
+| --- | --- |
+| Exact ZIP missing or download fails | Recheck the tag's asset list and retry the exact public URL. If the asset is missing or defective, save the evidence and escalate to the release owner under the immutable-tag procedure above. |
+| A cask stanza cannot be read automatically | Follow the [manual comparison](#compare-a-cask-manually) at the printed tap commit. Record a pass only if all values match. |
+| Cask declares an older version | Resolve the tap default branch again. If it is still stale, give the tap maintainer the verified tag, ZIP URL and computed digest. |
+| Cask resolves to the wrong URL | Compare the expanded URL with the exact entry in the asset list. Have the tap maintainer correct the cask, then verify the same release again. |
+| SHA-256 differs or the listed sidecar fails | Download the exact ZIP and any listed sidecar again. If the ZIP matches the release but the cask pin differs, have the tap maintainer correct the pin. Escalate a release digest or sidecar mismatch to the release owner. |
+| ZIP integrity, app path or CLI target differs | Retest the downloaded ZIP and compare its entries with the cask stanzas. Escalate a defective ZIP to the release owner. For a cask path or link-target error, have the tap maintainer correct or revert the faulty cask revision. |
+| Homebrew install or upgrade fails | Save the command and error, recheck the refreshed tap revision and public ZIP, and inspect the installed cask, app directory and CLI link. Once the host or cask issue is resolved, refresh and retry with the same published release. |
+
+### Verification receipt
+
+Copy this table for each release. Include the tap revision used for each
+comparison and indicate whether it came from the remote default branch, the
+refreshed Homebrew checkout or a historical pin.
+
+| Field | Record |
+| --- | --- |
+| Date and release | UTC date, tag, full commit, tagged `VERSION` and publishing run |
+| ZIP | Exact public URL, computed SHA-256 and release digest comparison |
+| Sidecar and archive | Sidecar result or absence, ZIP integrity, bundle path and executable check |
+| Cask | Tap ref and revision, change PR if applicable, version, URL, digest, app path and CLI target results |
+| Homebrew | Architecture, macOS and Homebrew versions, refreshed tap revision, command and result, installed cask and app versions, CLI target and smoke result |
+| Handoff | Sync result or pending check and next command |
+
+#### v0.4.14 artifact comparison
+
+| Field | Result |
+| --- | --- |
+| Date and release | 2026-12-11 UTC. Tag `v0.4.14` resolved to `c5ba856ac0dd5ef049e17c1007a1d7d254a75242` with `VERSION` `0.4.14`. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/47177472720) |
+| ZIP | `https://github.com/andrew-bierman/fantasma/releases/download/v0.4.14/Fantasma-0.4.14-arm64.zip`. Downloaded SHA-256 `0a2eae663281bf77a1ff844ddde9bb39a7a586840d9d649c368920ccfa13fefa` matched the release digest and both cask pins. |
+| Sidecar and archive | No sidecar was listed. `unzip -tq` passed. The ZIP contained `Fantasma-0.4.14/Fantasma.app/Contents/Info.plist` and executable `Fantasma-0.4.14/Fantasma.app/Contents/MacOS/Fantasma`. |
+| Cask | Version, expanded URL, app path and `fantasma` target matched at historical pin `33e077dcacf90c51c9b60aacce362cd428eb496c` and observed remote `main` `bcfa688cca474c690add1a23286958bd59e444c9`. [Pinned cask](https://github.com/andrew-bierman/homebrew-tap/blob/33e077dcacf90c51c9b60aacce362cd428eb496c/Casks/fantasma.rb) · [Observed remote cask](https://github.com/andrew-bierman/homebrew-tap/blob/bcfa688cca474c690add1a23286958bd59e444c9/Casks/fantasma.rb) |
+| Homebrew | Pending. The comparison host was x86_64 Linux. On Apple silicon macOS, run `brew update` and verify the served cask, then run `brew install --cask andrew-bierman/tap/fantasma` on a fresh test host or `brew upgrade --cask andrew-bierman/tap/fantasma` for an older installation. Record the installed versions, CLI target and `+verify-bundle` result. |
+| Handoff | Artifact comparison passed. Tap sync confirmation is pending the Homebrew install check. |
 
 ## TestFlight if required
 
