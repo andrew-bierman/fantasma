@@ -82,10 +82,23 @@ syspolicy_check distribution Fantasma.app
      - Creates a temporary keychain, imports `DEVELOPER_ID_P12_BASE64`, runs `scripts/notarize.sh`, and verifies with `codesign --verify --deep --strict Fantasma.app` and `syspolicy_check distribution Fantasma.app`.
      - Packages `Fantasma-$version/Fantasma.app` into `Fantasma-$version-arm64.zip`.
      - Extracts the ZIP in `$RUNNER_TEMP` and verifies `codesign --verify --deep --strict "$app"`, `xcrun stapler validate "$app"`, and `"$app/Contents/MacOS/Fantasma" +verify-bundle`.
-     - Uploads the `Fantasma-<version>-arm64` Actions artifact containing `Fantasma-<version>-arm64.zip`.
+     - Uploads the `Fantasma-<version>-arm64` Actions artifact containing `Fantasma-<version>-arm64.zip` and its `.zip.sha256` sidecar.
    - **`publish` job (`if: inputs.publish`):**
      - Skipped cleanly; no git tag or GitHub release is created.
-4. Download the `Fantasma-<version>-arm64` artifact on an Apple silicon Mac, record the SHA-256 of `Fantasma-<version>-arm64.zip`, extract it with `ditto -x -k`, and run `codesign --verify --deep --strict`, `syspolicy_check distribution`, `xcrun stapler validate`, and `+verify-bundle`.
+4. On an Apple silicon Mac, download the ZIP and its `.zip.sha256` sidecar
+   from the same `Fantasma-<version>-arm64` Actions artifact. From the directory
+   containing both files, set `version` to the candidate's `VERSION` and run
+   the checksum check.
+
+   ```bash
+   zip="Fantasma-${version}-arm64.zip"
+   shasum -a 256 -c "$zip.sha256" && shasum -a 256 "$zip"
+   ```
+
+   Confirm the check succeeds and prints `OK` for the ZIP. Record the check
+   output, ZIP digest, and full run SHA. Then extract the ZIP with
+   `ditto -x -k` and run `codesign --verify --deep --strict`,
+   `syspolicy_check distribution`, `xcrun stapler validate`, and `+verify-bundle`.
 
 ## 4. Local Preflight and Dry-Run Commands
 
