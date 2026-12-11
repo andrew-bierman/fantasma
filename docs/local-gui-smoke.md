@@ -9,6 +9,10 @@ at setup and cleanup.
 
 ## Select and identify the candidate
 
+Start Bash in a separate test terminal at the source checkout root before
+setting `app`. Use that same Bash session for candidate selection, the
+smoke script, and the manual commands that use `app`.
+
 - **Source build.** Check out the intended commit and run `scripts/build-app.sh`
   from the checkout root with the [development toolchain](../README.md#development)
   (Xcode 26 or newer with Swift tools 6.2). Set `app="$PWD/Fantasma.app"`
@@ -31,13 +35,13 @@ if the path is relative or either check fails.
 
 ## Back up config and state before launch
 
-Run this block in Bash after quitting Fantasma and before the candidate's
-first launch. Save the printed backup path so you can recover after closing
-Terminal. The backup records absent paths and stores both the original symlink
-and a copy of its target contents when present. Once both snapshots are complete,
-the block puts independent working copies at the live paths so testing leaves
-symlink targets untouched. Keep other tools from editing these paths or targets
-until restoration.
+Run this block in the same Bash session after quitting Fantasma and
+before the candidate's first launch. Save the printed backup path so you
+can recover after closing Terminal. The backup records absent paths and
+stores both the original symlink and a copy of its target contents when
+present. Once both snapshots are complete, the block puts independent
+working copies at the live paths so testing leaves symlink targets untouched.
+Keep other tools from editing these paths or targets until restoration.
 
 ```bash
 (
@@ -92,8 +96,8 @@ Fantasma with Command-Q.
 
 Use Terminal.app or the host app running your test shell. In **System
 Settings → Privacy & Security → Accessibility**, enable that host app.
-From the selected source checkout root, run the script and capture its exit
-status immediately. [Apple Accessibility settings](https://support.apple.com/guide/mac-help/mh43185/mac)
+In the same Bash session at the source checkout root, run the script and
+capture its exit status immediately. [Apple Accessibility settings](https://support.apple.com/guide/mac-help/mh43185/mac)
 
 ```bash
 FANTASMA_APP="$app" scripts/smoke.sh
@@ -133,16 +137,19 @@ printf 'Smoke exit status: %s\n' "$?"
    inspect `~/Library/Logs/fantasma.log` for `hotkey register failed` or
    another hotkey error from this launch. Try a different unused binding if
    there is a conflict and record the binding used for each attempt.
-4. Summon the float and note its starting position. Hold Command and drag
-   from the terminal interior, away from the grip and resize edges, to a
-   visibly different position where the whole float fits on the same
-   display. Verify it follows the pointer and stays put on release. Note
-   the new position. Keep the display, Space, and layout fixed for the
-   remaining checks because saved frames are clamped to the visible area.
+4. If the float is hidden, summon it with the test shortcut. If the
+   shortcut cannot summon it, run `open "$app"` from the separate test
+   terminal using the same absolute candidate path. Note the float's
+   starting position. Hold Command and drag from the terminal interior,
+   away from the grip and resize edges, to a visibly different position
+   where the whole float fits on the same display. Verify it follows the
+   pointer and stays put on release. Note the new position. Keep the
+   display, Space, and layout fixed for the remaining checks because saved
+   frames are clamped to the visible area.
 5. Hide and resummon the float and verify it appears at the new position.
    If the shortcut is blocked, hide with Command-W and use `open "$app"`
-   from a separate terminal to summon from the hidden state. With the float
-   visible and focused, quit with Command-Q. Confirm `pgrep -x Fantasma`
+   from the same test terminal to summon from the hidden state. With the
+   float visible and focused, quit with Command-Q. Confirm `pgrep -x Fantasma`
    returns no process, then `open "$app"` and compare the first float's
    position with the drag target again.
 6. Separately, hide the relaunched float, focus Finder or another app, and
