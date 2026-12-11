@@ -21,10 +21,14 @@ Use macOS 14 or later.
 - **Signed ZIP.** Download `Fantasma-<version>-arm64.zip` from Releases. Extract
   it, move `Fantasma.app` to `/Applications` or `~/Applications`, and open it.
   [Latest release](https://github.com/andrew-bierman/fantasma/releases/latest)
-- **Root installer.** With Bash, Python 3, `curl` and `unzip` available, run the
-  command below. It fetches the latest GitHub release, installs and opens the
-  app in `~/Applications`, and links the CLI in `~/.local/bin`. Add that
-  directory to `PATH` to invoke `fantasma` by name.
+- **Root installer.** The installer on `main` requires the latest GitHub
+  release to provide the signed ZIP and its matching `.zip.sha256` sidecar.
+  The v0.4.14 release has only the ZIP. Use the signed ZIP instructions above
+  for that release. Once both assets are available, the command below uses
+  Bash, Python 3, `curl`, `unzip`, and `shasum` or `sha256sum` to verify the
+  archive and install and open the app. The default destination is
+  `/Applications` when writable and `~/Applications` otherwise. Add
+  `~/.local/bin` to `PATH` for the installed CLI link.
 - **Homebrew.** With Homebrew installed, run
   `brew install --cask andrew-bierman/tap/fantasma`. The tap's `0.4.14` cask
   points to the same ZIP and SHA-256 as the v0.4.14 release.
@@ -135,11 +139,12 @@ merged commit with an unused `VERSION`.
    `publish` checked. The CLI equivalent is
    `gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f publish=true`.
    This dispatch rebuilds from the selected main SHA. Expect tag
-   `v<VERSION>` and asset `Fantasma-<VERSION>-arm64.zip`.
+   `v<VERSION>` and assets `Fantasma-<VERSION>-arm64.zip` and
+   `Fantasma-<VERSION>-arm64.zip.sha256`.
 3. After success, fetch tags and compare
    `git rev-parse "v$version^{commit}"` with the approved full SHA and the
    publish run's SHA. Download the ZIP from the new release and compare its
-   SHA-256 with both the GitHub release asset digest and the inner ZIP from
+   SHA-256 with the sidecar, the GitHub release asset digest, and the inner ZIP from
    the **publishing** run. Signing and packaging can produce different
    bytes on the earlier dry run. Repeat the extracted-app checks and a
    fresh install and launch of the published asset. If distributing through
