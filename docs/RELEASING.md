@@ -24,10 +24,7 @@ calendar date for 08:00 Mountain Time.
 Use macOS 14 or later.
 
 - **Signed ZIP.** Download `Fantasma-<version>-arm64.zip` from Releases.
-  For v0.4.14, run `shasum -a 256 Fantasma-0.4.14-arm64.zip` and compare it
-  with the digest in [Current distribution](#current-distribution). For a
-  replacement with a sidecar, verify it against the ZIP before extraction.
-  Run the extracted-app checks in step 3 of
+  Verify the ZIP and extracted app in step 3 of
   [Prepare and verify a candidate](#prepare-and-verify-a-candidate). Move
   `Fantasma.app` to `/Applications` or `~/Applications`, then open it.
   Set `installed_app` to the actual installed path and run the bundled CLI.
@@ -79,14 +76,24 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
    files from that same artifact. Record the run URL, full run SHA, and
    artifact name. [Release workflow](../.github/workflows/release.yml)
 3. On an authorized Apple silicon Mac, place the candidate ZIP and its
-   sidecar, when available, in an empty test directory. Set `version` to the
-   candidate's `VERSION`. For published v0.4.14 run
-   `shasum -a 256 Fantasma-0.4.14-arm64.zip` and compare the digest with
-   [Current distribution](#current-distribution). For a candidate with a
-   sidecar, run the following from the test directory.
+   sidecar, when available, in an empty test directory. In that directory,
+   set the candidate version and ZIP filename before checking the checksum.
 
    ```bash
+   version=0.4.14  # Use the candidate's VERSION.
    zip="Fantasma-${version}-arm64.zip"
+   ```
+
+   For published v0.4.14, print the digest and compare it with
+   [Current distribution](#current-distribution).
+
+   ```bash
+   shasum -a 256 "$zip"
+   ```
+
+   For a candidate with a sidecar, verify the sidecar and print the digest.
+
+   ```bash
    shasum -a 256 -c "$zip.sha256" && shasum -a 256 "$zip"
    ```
 
