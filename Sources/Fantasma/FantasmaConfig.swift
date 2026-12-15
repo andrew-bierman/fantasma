@@ -246,7 +246,7 @@ enum FantasmaConfigLoader {
         validateFantasmaKeys: Bool
     ) -> [ConfigDiagnostic] {
         var diagnostics: [ConfigDiagnostic] = []
-        let rawLines = text.split(whereSeparator: \.isNewline, omittingEmptySubsequences: false)
+        let rawLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for (index, rawLine) in rawLines.enumerated() {
             let lineNumber = index + 1
             let line = rawLine.trimmingCharacters(in: .whitespaces)
