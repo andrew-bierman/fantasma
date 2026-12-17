@@ -184,6 +184,23 @@ step, if any, to the corresponding Fantasma tracker.
 The GitHub Actions receipts cover checks on the runner. Attach the device
 result before marking the corresponding operator gate complete.
 
+## Version policy and signing secrets
+
+Every PR that changes code must bump `VERSION` — a GitHub Action enforces it.
+Releases are cut only from `main`, and tags are immutable. See the
+[signing, notarization, and release dry-run checklist](release-dry-run.md)
+when preparing a candidate.
+
+Store these secrets in the `macos-notarization` GitHub environment, restricted
+to the `main` branch.
+
+| Secret | Value |
+| --- | --- |
+| `DEVELOPER_ID_P12_BASE64` | Base64 of the Developer ID Application `.p12` export |
+| `DEVELOPER_ID_P12_PASSWORD` | Password for the `.p12` export |
+| `APPLE_NOTARY_APPLE_ID` | Apple Account email |
+| `APPLE_NOTARY_PASSWORD` | Apple app-specific password for CI |
+
 ## Publish the GitHub release
 
 Andrew or the authorized release owner owns the live dispatch. The
