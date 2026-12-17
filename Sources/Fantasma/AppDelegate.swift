@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var isQuitting = false
     private var normalWindows: [NormalWindowController] = []
     private let pinned = CommandLine.arguments.contains("--pin")
+    private let launchCommandOverride: String?
     private var config = FantasmaConfigLoader.load()
     private var hotkeyRef: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
@@ -28,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cwdTracker = LastWorkingDirectory()
 
     private let cornerRadius: CGFloat = 14
+
+    init(commandOverride: String? = nil) {
+        self.launchCommandOverride = commandOverride
+        super.init()
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Accessory first: flipping the policy while active resigns active
@@ -412,7 +418,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func newWindowRequested(_ notification: Notification) {
-        openNormalWindow()
+        let command = notification.userInfo?["command"] as? String
+        openNormalWindow(commandOverride: command)
     }
 
     @objc private func toggleFloatRequested(_ notification: Notification) {
@@ -465,6 +472,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || config.padding != previous.padding
             || config.fontFamily != previous.fontFamily
             || config.copyOnSelect != previous.copyOnSelect
+            || config.command != previous.command
         guard surfaceChanged, let surface else { return }
         cwdTracker.remove(ObjectIdentifier(surface))
         surface.teardown()
@@ -501,10 +509,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func openNormalWindow() {
+    private func openNormalWindow(commandOverride: String? = nil) {
         let controller = NormalWindowController(
             config: config,
-            workingDirectory: cwdTracker.spawnDirectory()
+            workingDirectory: cwdTracker.spawnDirectory(),
+            commandOverride: commandOverride ?? launchCommandOverride
         )
         trackWorkingDirectory(of: controller.surface)
         controller.onClosed = { [weak self] finished in
@@ -575,7 +584,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             config: config,
             // Summon continuity: spawn where the most recently active
             // surface last was (its last OSC 7 report), else home.
-            workingDirectory: cwdTracker.spawnDirectory()
+            workingDirectory: cwdTracker.spawnDirectory(),
+            commandOverride: launchCommandOverride
         )
         trackWorkingDirectory(of: surface)
         surface.onShellExit = { [weak self] in
