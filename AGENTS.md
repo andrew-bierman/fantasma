@@ -16,6 +16,17 @@
 - For deployment-target checks on Linux, inspect the arm64 slice's
   `LC_BUILD_VERSION`. The published v0.4.14 executable is universal, and
   its bundle plist lacks an `LSMinimumSystemVersion` entry.
+- For a published asset, use `gh release download <tag> --pattern '<zip>'`
+  and `gh run download <publish-run> --name '<artifact>'`. Compare the
+  release digest and the SHA-256 of both inner ZIPs. Keep the preflight
+  digest with its own run. For v0.4.14 the publishing ZIP matched the public
+  ZIP byte for byte and the earlier preflight ZIP had a different digest.
+  [Release evidence](docs/RELEASING.md#current-distribution)
+- When refreshing the roadmap, timestamp successful empty GitHub queries.
+  Recheck open PRs before committing. For an open PR, use `gh pr view` for
+  its head and review state and `gh pr checks <number> --required` to check
+  the merge gate. Keep those results separate from the release candidate's
+  CI and device receipts. [PR ledger](docs/ROADMAP.md#pr-triage-ledger)
 - Use `FANTASMA_APP=/absolute/path/to/Fantasma.app scripts/smoke.sh` in a
   dedicated Mac test session with Accessibility permission. The script
   terminates Fantasma at setup and cleanup.
