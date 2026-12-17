@@ -297,4 +297,34 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(result.diagnostics.first?.kind, .unreadableFile)
         XCTAssertNil(result.diagnostics.first?.line)
     }
+
+    func testCommandParsesFromFantasmaAndGhosttyConfigs() {
+        let ghostty = writeTemp("command = /usr/bin/env bash\n")
+        let fromGhostty = FantasmaConfigLoader.load(
+            path: "/tmp/does-not-exist-fantasma.conf",
+            ghosttyPath: ghostty
+        )
+        XCTAssertEqual(fromGhostty.command, "/usr/bin/env bash")
+
+        let fantasma = writeTemp("command = rex-attach --session fantasma\n")
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
+        XCTAssertTrue(result.diagnostics.isEmpty)
+        XCTAssertEqual(result.config.command, "rex-attach --session fantasma")
+    }
+
+    @MainActor
+    func testSurfaceCommandWrapsCustomCommandInLoginShell() {
+        XCTAssertEqual(
+            TerminalSurface.surfaceCommand(custom: nil, loginShell: "/bin/zsh"),
+            "/bin/sh -c 'exec '\\''/bin/zsh'\\'' -l'"
+        )
+        XCTAssertEqual(
+            TerminalSurface.surfaceCommand(custom: "   ", loginShell: "/bin/zsh"),
+            "/bin/sh -c 'exec '\\''/bin/zsh'\\'' -l'"
+        )
+        XCTAssertEqual(
+            TerminalSurface.surfaceCommand(custom: "rex-attach -s 'my session'", loginShell: "/bin/zsh"),
+            "/bin/sh -c 'exec '\\''/bin/zsh'\\'' -l -c '\\''rex-attach -s '\\''\\'\\'''\\''my session'\\''\\'\\'''\\'''\\'''"
+        )
+    }
 }

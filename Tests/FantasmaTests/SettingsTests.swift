@@ -74,4 +74,25 @@ final class SettingsTests: XCTestCase {
             "hotkey": "cmd+grave", "float-width": "800", "float-x": "10", "float-y": "12",
         ])
     }
+
+    func testSavingAndClearingCommand() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+        var edited = original
+        edited.command = "rex-attach --session fantasma"
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path.path)
+
+        let loaded = FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertEqual(loaded.command, "rex-attach --session fantasma")
+
+        let savedValues = SettingsValues(loaded)
+        var cleared = savedValues
+        cleared.command = ""
+        try FantasmaConfigLoader.saveSettings(cleared.changes(from: savedValues), path: path.path)
+        XCTAssertNil(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path).command)
+    }
 }
