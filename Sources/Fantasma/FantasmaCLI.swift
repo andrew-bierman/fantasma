@@ -15,6 +15,21 @@ enum FantasmaCLI {
         arguments.contains(where: { helpFlags.contains($0) })
     }
 
+    static func parseCommandFlag(_ arguments: [String]) -> String? {
+        for index in arguments.indices {
+            let arg = arguments[index]
+            if (arg == "--command" || arg == "-e"), index + 1 < arguments.count {
+                let value = arguments[index + 1]
+                return value.isEmpty ? nil : value
+            }
+            if arg.hasPrefix("--command=") {
+                let value = String(arg.dropFirst("--command=".count))
+                return value.isEmpty ? nil : value
+            }
+        }
+        return nil
+    }
+
     static func usageText() -> String {
         """
         Usage: fantasma [<action> | <flag>]
@@ -32,6 +47,7 @@ enum FantasmaCLI {
         Flags & Aliases:
           --help, -h       Show this help message
           --new-window     Alias for +new-window
+          --command, -e    Run custom command instead of login shell (launch or +new-window)
           --width <n>      One-shot float width override (with +toggle-float)
           --height <n>     One-shot float height override (with +toggle-float)
           --x <n>          One-shot float X coordinate override (with +toggle-float)
@@ -57,7 +73,8 @@ enum FantasmaCLI {
         }
         switch action {
         case "+new-window":
-            post(.fantasmaNewWindow)
+            let userInfo = parseCommandFlag(Array(arguments.dropFirst())).map { ["command": $0] }
+            post(.fantasmaNewWindow, userInfo: userInfo)
             return 0
         case "+toggle-float":
             post(.fantasmaToggleFloat)
@@ -112,12 +129,12 @@ enum FantasmaCLI {
         exit(1)
     }
 
-    private static func post(_ name: Notification.Name) {
+    private static func post(_ name: Notification.Name, userInfo: [AnyHashable: Any]? = nil) {
         // deliverImmediately is required: default posts are tied to the
         // poster's app context and get dropped by the fast-exiting CLI
         // process before notifyd delivers them.
         DistributedNotificationCenter.default().postNotificationName(
-            name, object: nil, userInfo: nil, deliverImmediately: true
+            name, object: nil, userInfo: userInfo, deliverImmediately: true
         )
     }
 
@@ -152,6 +169,7 @@ enum FantasmaCLI {
         if let x = config.floatX { lines.append("float_x = \(x)") }
         if let y = config.floatY { lines.append("float_y = \(y)") }
         if !config.hotkey.isEmpty { lines.append("hotkey = \(config.hotkey)") }
+        if let command = config.command { lines.append("command = \(command)") }
         stdout(lines.joined(separator: "\n"))
         return result.primaryReadable ? 0 : 1
     }

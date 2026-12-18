@@ -41,7 +41,12 @@ final class TerminalSurface: NSObject {
 
     private static let termName = "xterm-256color"
 
-    init(frame: NSRect, config: FantasmaConfig, workingDirectory: String? = nil) {
+    init(
+        frame: NSRect,
+        config: FantasmaConfig,
+        workingDirectory: String? = nil,
+        commandOverride: String? = nil
+    ) {
         let theme = TerminalSurface.cachedTheme(named: TerminalSurface.effectiveThemeName(for: config))
         controller = TerminalController(
             configSource: .none,
@@ -77,7 +82,7 @@ final class TerminalSurface: NSObject {
             // no directory was carried over from a live surface.
             workingDirectory: workingDirectory ?? NSHomeDirectory(),
             envVars: Self.surfaceEnvironment(),
-            command: Self.loginShellCommand()
+            command: Self.surfaceCommand(custom: commandOverride ?? config.command)
         )
         terminalView.controller = controller
     }
@@ -158,10 +163,23 @@ final class TerminalSurface: NSObject {
         return built
     }
 
-    private static func loginShellCommand() -> String {
-        let shell = loginShellPath()
-        let quoted = "'" + shell.replacingOccurrences(of: "'", with: "'\\''") + "'"
-        return "/bin/sh -c '\("exec \(quoted) -l")'"
+    static func surfaceCommand(custom: String?, loginShell: String = loginShellPath()) -> String {
+        let trimmed = custom?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            return loginShellCommand(shell: loginShell)
+        }
+        let quotedShell = shellSingleQuote(loginShell)
+        let quotedCustom = shellSingleQuote(trimmed)
+        return "/bin/sh -c \(shellSingleQuote("exec \(quotedShell) -l -c \(quotedCustom)"))"
+    }
+
+    private static func loginShellCommand(shell: String = loginShellPath()) -> String {
+        let quoted = shellSingleQuote(shell)
+        return "/bin/sh -c \(shellSingleQuote("exec \(quoted) -l"))"
+    }
+
+    private static func shellSingleQuote(_ value: String) -> String {
+        "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     /// The user's login shell path; shared with NormalWindowController so

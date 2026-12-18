@@ -140,4 +140,32 @@ final class FantasmaCLITests: XCTestCase {
         let output = stdoutLines.joined(separator: "\n")
         XCTAssertTrue(output.contains("theme = Dracula"))
     }
+
+    func testParseCommandFlagAndShowConfigCommand() throws {
+        XCTAssertEqual(FantasmaCLI.parseCommandFlag(["--command", "rex-attach -s dev"]), "rex-attach -s dev")
+        XCTAssertEqual(FantasmaCLI.parseCommandFlag(["-e", "htop"]), "htop")
+        XCTAssertEqual(FantasmaCLI.parseCommandFlag(["--command=rex-attach"]), "rex-attach")
+        XCTAssertNil(FantasmaCLI.parseCommandFlag(["--command", ""]))
+        XCTAssertNil(FantasmaCLI.parseCommandFlag(["+new-window"]))
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let configPath = (dir as NSString).appendingPathComponent("fantasma.conf")
+        let missingGhostty = (dir as NSString).appendingPathComponent("missing-ghostty.conf")
+        try "command = rex-attach --session fantasma\n".write(toFile: configPath, atomically: true, encoding: .utf8)
+
+        var stdoutLines: [String] = []
+        var stderrLines: [String] = []
+        let exitCode = FantasmaCLI.handle(
+            ["+show-config"],
+            configPath: configPath,
+            ghosttyPath: missingGhostty,
+            stdout: { stdoutLines.append($0) },
+            stderr: { stderrLines.append($0) }
+        )
+
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertTrue(stderrLines.isEmpty)
+        XCTAssertTrue(stdoutLines.joined(separator: "\n").contains("command = rex-attach --session fantasma"))
+    }
 }

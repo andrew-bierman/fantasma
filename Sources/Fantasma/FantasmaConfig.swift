@@ -26,6 +26,9 @@ struct FantasmaConfig: Equatable {
     /// When false, the float ignores the persisted frame state file on
     /// launch and skips writing it — placement comes from config/defaults.
     var rememberFrame = true
+    /// Optional command to run instead of the user's login shell (Ghostty
+    /// `command` directive).
+    var command: String? = nil
 }
 
 struct ConfigDiagnostic: Equatable {
@@ -72,6 +75,7 @@ enum FantasmaConfigLoader {
         # float_y = 110            # omitted: 110pt from the top
         # link_url = true          # false: links still render but cmd-click never opens
         # remember_frame = true    # false: float always places from config/defaults
+        # command =                # custom command instead of login shell
         """
     }
 
@@ -190,6 +194,7 @@ enum FantasmaConfigLoader {
             "window_padding_y": "padding",
             "copy_on_select": "copy_on_select",
             "font_family": "font_family",
+            "command": "command",
         ]
         for (ghosttyKey, value) in ghosttyValues {
             if let fantasmaKey = keyMap[ghosttyKey] {
@@ -216,6 +221,7 @@ enum FantasmaConfigLoader {
         "theme_dark",
         "link_url",
         "remember_frame",
+        "command",
     ]
 
     private static func isValidValue(_ value: String, for key: String) -> Bool {
@@ -379,6 +385,9 @@ enum FantasmaConfigLoader {
         }
         if let remember = bool(values["remember_frame"]) {
             config.rememberFrame = remember
+        }
+        if let command = values["command"]?.trimmingCharacters(in: .whitespaces), !command.isEmpty {
+            config.command = command
         }
         return config
     }
