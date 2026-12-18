@@ -24,7 +24,7 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
     /// `workingDirectory` seeds the surface's shell with a starting
     /// directory (nil spawns at home) — new windows open where the most
     /// recently active surface last was.
-    init(config: FantasmaConfig, workingDirectory: String? = nil) {
+    init(config: FantasmaConfig, workingDirectory: String? = nil, commandOverride: String? = nil) {
         window = NSWindow(
             contentRect: NSRect(origin: .zero, size: NormalWindowController.defaultSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -47,7 +47,8 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         surface = TerminalSurface(
             frame: NSRect(origin: .zero, size: NormalWindowController.defaultSize),
             config: config,
-            workingDirectory: workingDirectory
+            workingDirectory: workingDirectory,
+            commandOverride: commandOverride
         )
         shellName = (TerminalSurface.loginShellPath() as NSString).lastPathComponent
         findBar = FindBarController(surface: surface)

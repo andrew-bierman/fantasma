@@ -13,7 +13,7 @@ in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
 (`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
-`copy-on-select`, and `font-family`. Unknown Ghostty directives are ignored,
+`copy-on-select`, `font-family`, and `command`. Unknown Ghostty directives are ignored,
 and `fantasma.conf` values win.
 
 Changes apply on relaunch, or run `fantasma +reload-config`. The float's last
@@ -38,6 +38,7 @@ explicit `float_*` config values always win over it.
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
+| `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
 ## Known engine limits
 

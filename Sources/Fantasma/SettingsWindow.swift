@@ -40,6 +40,7 @@ private struct SettingsForm: View {
                 Section("Desktop") {
                     Toggle("Show menu-bar icon", isOn: $values.menuBarIcon)
                         .accessibilityIdentifier("settings-show-menu-bar")
+                    TextField("Command", text: $values.command, prompt: Text("Default login shell"))
                 }
                 Section("Floater") {
                     TextField("Show or hide shortcut", text: $values.hotkey, prompt: Text("cmd+grave"))

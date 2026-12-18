@@ -9,6 +9,7 @@ struct SettingsValues: Equatable {
     var height: String
     var x: String
     var y: String
+    var command: String
 
     init(_ config: FantasmaConfig) {
         menuBarIcon = config.menuBarIcon
@@ -19,6 +20,7 @@ struct SettingsValues: Equatable {
         height = config.floatHeight.map(String.init) ?? ""
         x = config.floatX.map(String.init) ?? ""
         y = config.floatY.map(String.init) ?? ""
+        command = config.command ?? ""
     }
 
     func changes(from original: Self) throws -> [String: String] {
@@ -49,6 +51,7 @@ struct SettingsValues: Equatable {
             ("float-height", height, original.height),
             ("float-x", x, original.x),
             ("float-y", y, original.y),
+            ("command", command, original.command),
         ] where Self.trim(new) != Self.trim(old) {
             result[key] = Self.trim(new)
         }
