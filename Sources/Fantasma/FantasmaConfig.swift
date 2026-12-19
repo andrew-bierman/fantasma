@@ -56,33 +56,86 @@ struct FantasmaConfigLoadResult: Equatable {
 enum FantasmaConfigLoader {
     static let defaultPath = "~/.config/fantasma/fantasma.conf"
     static let ghosttyPath = "~/.config/ghostty/config"
+    static let minimumFloatWidth = Int(OverlayGeometry.minimumSize.width)
+    static let minimumFloatHeight = Int(OverlayGeometry.minimumSize.height)
+
+    /// Expands a leading `~` against `homeDirectory` (defaulting to the
+    /// process home directory so tests can isolate tilde expansion).
+    static func resolvePath(_ path: String, homeDirectory: String = NSHomeDirectory()) -> String {
+        if path == "~" {
+            return homeDirectory
+        }
+        if path.hasPrefix("~/") {
+            return (homeDirectory as NSString).appendingPathComponent(String(path.dropFirst(2)))
+        }
+        return (path as NSString).expandingTildeInPath
+    }
+
+    /// Collapses embedded newlines and surrounding whitespace so string
+    /// values written to `fantasma.conf` stay on a single line and cannot
+    /// inject additional config directives.
+    static func sanitizeSettingValue(_ value: String) -> String {
+        value
+            .split(omittingEmptySubsequences: true, whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
 
     /// Default commented configuration template written when creating a new
-    /// `fantasma.conf` file.
+    /// `fantasma.conf` file. Every commented setting line parses cleanly if
+    /// uncommented directly.
     static func defaultTemplateText() -> String {
         """
         # fantasma configuration
-        # theme = Dracula          # any bundled catalog name
+        # Uncomment any setting line below to override the default.
+
+        # Theme name (any bundled catalog name)
+        # theme = Dracula
+        # Per-appearance themes; unset sides fall back to theme
+        # theme_light = Solarized Light
+        # theme_dark = Dracula
+
+        # Font size (whole number, at least 1) and optional monospace family name
         # font_size = 13
+        # font_family = Menlo
+        # Window padding in points (whole number, at least 0)
         # padding = 8
-        # clear_on_open = true     # false keeps the float's shell alive
+
+        # Set to false to keep the float's shell alive when hidden
+        # clear_on_open = true
+        # Copy selections to the clipboard automatically
         # copy_on_select = true
-        # normal_title_bar = true  # false hides normal windows' title bar
-        # menu_bar_icon = true      # false hides Fantasma's menu bar icon
+        # Set to false to hide normal windows' title bar
+        # normal_title_bar = true
+        # Set to false to hide Fantasma's menu bar icon
+        # menu_bar_icon = true
+        # Global summon shortcut (e.g. cmd+grave, ctrl+shift+space); empty disables
+        # hotkey = cmd+grave
+
+        # Default float size in points (minimum 320x180)
         # float_width = 560
         # float_height = 360
-        # float_x = 200            # omitted: centered horizontally
-        # float_y = 110            # omitted: 110pt from the top
-        # link_url = true          # false: links still render but cmd-click never opens
-        # remember_frame = true    # false: float always places from config/defaults
-        # command =                # custom command instead of login shell
+        # Default float position in points; omitted centers horizontally, 110pt from top
+        # float_x = 200
+        # float_y = 110
+
+        # Set to false so links still render but cmd-click never opens
+        # link_url = true
+        # Set to false so the float always places from config/defaults
+        # remember_frame = true
+        # Custom command to run instead of the default login shell
+        # command = /bin/zsh
         """
     }
 
     /// Expands the tilde-prefixed path and creates the file with a
     /// commented template when absent so Finder can reveal it.
-    static func ensureDefaultFile(path: String = defaultPath) throws -> URL {
-        let resolved = (path as NSString).expandingTildeInPath
+    static func ensureDefaultFile(
+        path: String = defaultPath,
+        homeDirectory: String = NSHomeDirectory()
+    ) throws -> URL {
+        let resolved = resolvePath(path, homeDirectory: homeDirectory)
         if !FileManager.default.fileExists(atPath: resolved) {
             try FileManager.default.createDirectory(
                 atPath: (resolved as NSString).deletingLastPathComponent,
@@ -93,13 +146,22 @@ enum FantasmaConfigLoader {
         return URL(fileURLWithPath: resolved)
     }
 
-    static func load(path: String? = nil, ghosttyPath: String? = nil) -> FantasmaConfig {
-        loadWithStatus(path: path, ghosttyPath: ghosttyPath).config
+    static func load(
+        path: String? = nil,
+        ghosttyPath: String? = nil,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> FantasmaConfig {
+        loadWithStatus(path: path, ghosttyPath: ghosttyPath, homeDirectory: homeDirectory).config
     }
 
-    static func saveSettings(_ changes: [String: String], path: String = defaultPath) throws {
+    static func saveSettings(
+        _ changes: [String: String],
+        path: String = defaultPath,
+        homeDirectory: String = NSHomeDirectory()
+    ) throws {
         guard !changes.isEmpty else { return }
-        let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath).resolvingSymlinksInPath()
+        let url = URL(fileURLWithPath: resolvePath(path, homeDirectory: homeDirectory))
+            .resolvingSymlinksInPath()
         let text: String
         do {
             text = try String(contentsOf: url, encoding: .utf8)
@@ -107,18 +169,30 @@ enum FantasmaConfigLoader {
             text = ""
         }
         var lines = (text as NSString).components(separatedBy: "\n")
-        for (key, value) in changes.sorted(by: { $0.key < $1.key }) {
+        for (rawKey, rawValue) in changes.sorted(by: { $0.key < $1.key }) {
+            guard !rawKey.contains(where: \.isNewline) else { continue }
+            let key = keyNormalize(rawKey.trimmingCharacters(in: .whitespaces))
+            guard !key.isEmpty,
+                  !key.hasPrefix("#"),
+                  !key.contains("="),
+                  key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+            else { continue }
+            let value = sanitizeSettingValue(rawValue)
             let matches = lines.indices.filter { index in
                 let line = lines[index].trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
-                return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == keyNormalize(key)
+                return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == key
             }
             if value.isEmpty {
                 for index in matches.reversed() { lines.remove(at: index) }
             } else if let last = matches.last {
-                // Keep earlier assignments and preserve the file's line endings.
+                // Update the winning assignment in place and drop earlier active
+                // duplicates (including dash/snake aliases) while preserving line endings.
                 let ending = lines[last].hasSuffix("\r") ? "\r" : ""
                 lines[last] = "\(key) = \(value)\(ending)"
+                for index in matches.dropLast().reversed() {
+                    lines.remove(at: index)
+                }
             } else {
                 let ending = text.contains("\r\n") ? "\r" : ""
                 if lines.last != "" { lines.append("") }
@@ -133,20 +207,34 @@ enum FantasmaConfigLoader {
     /// false only when the fantasma.conf file exists but could not be read —
     /// the reload path keeps the previous config in that case instead of
     /// silently applying defaults.
-    static func loadWithStatus(path: String? = nil, ghosttyPath: String? = nil)
-        -> (config: FantasmaConfig, primaryReadable: Bool) {
-        let result = loadWithDiagnostics(path: path, ghosttyPath: ghosttyPath)
+    static func loadWithStatus(
+        path: String? = nil,
+        ghosttyPath: String? = nil,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> (config: FantasmaConfig, primaryReadable: Bool) {
+        let result = loadWithDiagnostics(
+            path: path,
+            ghosttyPath: ghosttyPath,
+            homeDirectory: homeDirectory
+        )
         return (result.config, result.primaryReadable)
     }
 
     /// Load configuration together with readability status and 1-based
     /// diagnostics for `fantasma.conf`. Unknown Ghostty directives are
     /// dropped silently without emitting diagnostics.
-    static func loadWithDiagnostics(path: String? = nil, ghosttyPath: String? = nil)
-        -> FantasmaConfigLoadResult {
+    static func loadWithDiagnostics(
+        path: String? = nil,
+        ghosttyPath: String? = nil,
+        homeDirectory: String = NSHomeDirectory()
+    ) -> FantasmaConfigLoadResult {
         var values: [String: String] = [:]
-        merge_ghostty(into: &values, path: ghosttyPath)
-        let (primaryReadable, diagnostics) = merge_fantasma(into: &values, path: path)
+        merge_ghostty(into: &values, path: ghosttyPath, homeDirectory: homeDirectory)
+        let (primaryReadable, diagnostics) = merge_fantasma(
+            into: &values,
+            path: path,
+            homeDirectory: homeDirectory
+        )
         return FantasmaConfigLoadResult(
             config: resolve(values),
             primaryReadable: primaryReadable,
@@ -161,9 +249,10 @@ enum FantasmaConfigLoader {
     /// a missing file (which is a legitimate "use defaults").
     private static func merge_fantasma(
         into values: inout [String: String],
-        path: String?
+        path: String?,
+        homeDirectory: String
     ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic]) {
-        let resolved = ((path ?? defaultPath) as NSString).expandingTildeInPath
+        let resolved = resolvePath(path ?? defaultPath, homeDirectory: homeDirectory)
         guard FileManager.default.fileExists(atPath: resolved) else { return (true, []) }
         guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else {
             return (
@@ -180,26 +269,35 @@ enum FantasmaConfigLoader {
         return (true, diagnostics)
     }
 
-    private static func merge_ghostty(into values: inout [String: String], path: String?) {
-        let resolved = ((path ?? ghosttyPath) as NSString).expandingTildeInPath
+    private static func merge_ghostty(
+        into values: inout [String: String],
+        path: String?,
+        homeDirectory: String
+    ) {
+        let resolved = resolvePath(path ?? ghosttyPath, homeDirectory: homeDirectory)
         guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else { return }
         var ghosttyValues: [String: String] = [:]
         _ = parseLines(text, into: &ghosttyValues, validateFantasmaKeys: false)
         // Map recognized Ghostty keys onto Fantasma's names; unrecognized
         // directives are dropped.
-        let keyMap = [
-            "theme": "theme",
-            "font_size": "font_size",
-            "window_padding_x": "padding",
-            "window_padding_y": "padding",
-            "copy_on_select": "copy_on_select",
-            "font_family": "font_family",
-            "command": "command",
+        let directKeyMap: [(ghostty: String, fantasma: String)] = [
+            ("theme", "theme"),
+            ("font_size", "font_size"),
+            ("copy_on_select", "copy_on_select"),
+            ("font_family", "font_family"),
+            ("command", "command"),
         ]
-        for (ghosttyKey, value) in ghosttyValues {
-            if let fantasmaKey = keyMap[ghosttyKey] {
+        for (ghosttyKey, fantasmaKey) in directKeyMap {
+            if let value = ghosttyValues[ghosttyKey] {
                 values[fantasmaKey] = value
             }
+        }
+        // Deterministic precedence: window-padding-x wins over window-padding-y
+        // when both are present in Ghostty's config.
+        if let paddingX = ghosttyValues["window_padding_x"] {
+            values["padding"] = paddingX
+        } else if let paddingY = ghosttyValues["window_padding_y"] {
+            values["padding"] = paddingY
         }
     }
 
@@ -231,13 +329,18 @@ enum FantasmaConfigLoader {
         case "padding":
             return nonNegativeInt(value) != nil
         case "float_width":
-            return positiveInt(value, minimum: 200) != nil
+            return positiveInt(value, minimum: minimumFloatWidth) != nil
         case "float_height":
-            return positiveInt(value, minimum: 150) != nil
+            return positiveInt(value, minimum: minimumFloatHeight) != nil
         case "float_x", "float_y":
             return Int(value) != nil
         case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame":
             return bool(value) != nil
+        case "hotkey":
+            if case .invalid = HotkeyParser.parse(value) {
+                return false
+            }
+            return true
         default:
             return true
         }
@@ -290,6 +393,10 @@ enum FantasmaConfigLoader {
                 continue
             }
             if value.isEmpty {
+                if key == "hotkey" {
+                    values[key] = ""
+                    continue
+                }
                 if validateFantasmaKeys {
                     diagnostics.append(ConfigDiagnostic(
                         line: lineNumber,
@@ -357,10 +464,10 @@ enum FantasmaConfigLoader {
         if let family = values["font_family"], !family.isEmpty {
             config.fontFamily = family
         }
-        if let width = positiveInt(values["float_width"], minimum: 200) {
+        if let width = positiveInt(values["float_width"], minimum: minimumFloatWidth) {
             config.floatWidth = width
         }
-        if let height = positiveInt(values["float_height"], minimum: 150) {
+        if let height = positiveInt(values["float_height"], minimum: minimumFloatHeight) {
             config.floatHeight = height
         }
         if let x = values["float_x"].flatMap(Int.init) { config.floatX = x }
@@ -372,7 +479,12 @@ enum FantasmaConfigLoader {
             config.menuBarIcon = menuBarIcon
         }
         if let hotkey = values["hotkey"] {
-            config.hotkey = hotkey
+            let trimmed = hotkey.trimmingCharacters(in: .whitespaces)
+            if case .hotkey = HotkeyParser.parse(trimmed) {
+                config.hotkey = trimmed
+            } else {
+                config.hotkey = ""
+            }
         }
         if let light = values["theme_light"], !light.isEmpty {
             config.themeLight = light

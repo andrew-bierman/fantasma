@@ -28,6 +28,7 @@ final class HotkeyConfigTests: XCTestCase {
         XCTAssertNotNil(HotkeyParser.rollbackBinding(for: "cmd+grave"))
         XCTAssertNil(HotkeyParser.rollbackBinding(for: ""))
         XCTAssertNil(HotkeyParser.rollbackBinding(for: "bogus+keys"))
+        XCTAssertNil(HotkeyParser.rollbackBinding(for: "cmd++grave"))
     }
 
     func testEmptyAndWhitespaceAreDisabled() {
@@ -113,6 +114,15 @@ final class HotkeyConfigTests: XCTestCase {
         XCTAssertEqual(parse("cmd+e+more"), .invalid("cmd+e+more"))
     }
 
+    func testDuplicateAndEdgePlusDelimitersAreInvalid() {
+        XCTAssertEqual(parse("cmd++grave"), .invalid("cmd++grave"))
+        XCTAssertEqual(parse("+cmd+grave"), .invalid("+cmd+grave"))
+        XCTAssertEqual(parse("cmd+grave+"), .invalid("cmd+grave+"))
+        XCTAssertEqual(parse("cmd+shift++space"), .invalid("cmd+shift++space"))
+        XCTAssertEqual(parse("+"), .invalid("+"))
+        XCTAssertEqual(parse("++"), .invalid("++"))
+    }
+
     func testBareKeyWithoutModifierIsInvalid() {
         // A modifierless global key would swallow that keystroke in
         // every app.
@@ -124,20 +134,26 @@ final class HotkeyConfigTests: XCTestCase {
         XCTAssertEqual(FantasmaConfig().hotkey, "")
     }
 
-    func testConfigLoadsHotkeyValue() throws {
-        let path = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("fantasma-hotkey-test-\(UUID().uuidString).conf")
-        defer { try? FileManager.default.removeItem(atPath: path) }
+    func testConfigLoadsHotkeyValueAndValidatesDiagnostics() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fantasma-hotkey-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("fantasma.conf").path
+        let missingGhostty = dir.appendingPathComponent("missing-ghostty.conf").path
 
         try "hotkey = ctrl+grave".write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertEqual(FantasmaConfigLoader.load(path: path).hotkey, "ctrl+grave")
+        let valid = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingGhostty)
+        XCTAssertEqual(valid.config.hotkey, "ctrl+grave")
+        XCTAssertTrue(valid.diagnostics.isEmpty)
 
-        // Invalid values load as the raw string; the app layer decides —
-        // the parser reports .invalid and registration stays off.
+        // Invalid values emit a diagnostic and fall back to disabled.
         try "hotkey = hyper+q".write(toFile: path, atomically: true, encoding: .utf8)
-        XCTAssertEqual(
-            HotkeyParser.parse(FantasmaConfigLoader.load(path: path).hotkey),
-            .invalid("hyper+q")
-        )
+        let invalid = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingGhostty)
+        XCTAssertEqual(invalid.config.hotkey, "")
+        XCTAssertEqual(HotkeyParser.parse(invalid.config.hotkey), .disabled)
+        XCTAssertEqual(invalid.diagnostics.count, 1)
+        XCTAssertEqual(invalid.diagnostics.first?.kind, .invalidValue)
+        XCTAssertEqual(invalid.diagnostics.first?.key, "hotkey")
     }
 }
