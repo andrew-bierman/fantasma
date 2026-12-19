@@ -72,7 +72,7 @@ enum UpdateChecker {
         let archive = "Fantasma-\(latest)-arm64.zip"
         let url = URL(string: "https://github.com/andrew-bierman/fantasma/releases/download/v\(latest)/\(archive)")!
         guard let asset = release.assets.first(where: { $0.name == archive && $0.browser_download_url == url }),
-              let digest = asset.digest, digest.hasPrefix("sha256:") else { throw CheckError.missingArchive }
+              let digest = asset.digest?.lowercased(), digest.hasPrefix("sha256:") else { throw CheckError.missingArchive }
         let sha256 = String(digest.dropFirst("sha256:".count))
         guard sha256.utf8.count == 64, sha256.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw CheckError.missingArchive
