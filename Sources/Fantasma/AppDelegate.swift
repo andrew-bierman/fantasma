@@ -18,7 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var updateCheckInFlight = false
-    private var reopenTimestamp: Date?
+    private var reopenTimestamp: TimeInterval?
     private var isQuitting = false
     private var normalWindows: [NormalWindowController] = []
     private let pinned: Bool
@@ -58,6 +58,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             next.hotkey = previous.hotkey
         }
         return next
+    }
+
+    enum CommandShortcutAction: Equatable, Sendable {
+        case toggleFind
+        case newNormalWindow
+        case closeWindow
+        case openSettings
+        case quit
+    }
+
+    /// Matches plain Cmd shortcuts while ignoring `.function` and `.capsLock`
+    /// flags and case-folding `charactersIgnoringModifiers` so shortcuts keep
+    /// working with Caps Lock active.
+    nonisolated static func commandShortcutAction(
+        charactersIgnoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags,
+        isFloat: Bool
+    ) -> CommandShortcutAction? {
+        let flags = modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .capsLock])
+        guard flags == .command else { return nil }
+        switch charactersIgnoringModifiers?.lowercased() {
+        case "f":
+            return .toggleFind
+        case "n":
+            return isFloat ? .newNormalWindow : nil
+        case "w":
+            return .closeWindow
+        case ",":
+            return .openSettings
+        case "q":
+            return isFloat ? .quit : nil
+        default:
+            return nil
+        }
     }
 
     init(commandOverride: String? = nil, pinned: Bool = false) {
@@ -164,46 +200,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
 
-            guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.function) == .command
-            else { return event }
-
-            if isFloat {
-                switch event.charactersIgnoringModifiers {
-                case "f":
-                    self.findBar?.toggle()
-                    return nil
-                case "n":
-                    self.openNormalWindow()
-                    return nil
-                case "w":
+            guard let action = Self.commandShortcutAction(
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags,
+                isFloat: isFloat
+            ) else {
+                return event
+            }
+            switch action {
+            case .toggleFind:
+                if isFloat {
+                    self.toggleFloatFindBar()
+                } else {
+                    normal?.toggleFind()
+                }
+            case .newNormalWindow:
+                self.openNormalWindow()
+            case .closeWindow:
+                if isFloat {
                     self.hide()
-                    return nil
-                case ",":
-                    self.openSettings(nil)
-                    return nil
-                case "q":
-                    NSApp.terminate(nil)
-                    return nil
-                default:
-                    return event
+                } else {
+                    normal?.close()
                 }
+            case .openSettings:
+                self.openSettings(nil)
+            case .quit:
+                NSApp.terminate(nil)
             }
-            if let normal {
-                switch event.charactersIgnoringModifiers {
-                case "f":
-                    normal.toggleFind()
-                    return nil
-                case "w":
-                    normal.close()
-                    return nil
-                case ",":
-                    self.openSettings(nil)
-                    return nil
-                default:
-                    return event
-                }
-            }
-            return event
+            return nil
         }
 
         // suspensionBehavior .deliverImmediately: macOS naps hidden
@@ -287,6 +311,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             keyEquivalent: "q"
         ))
         appItem.submenu = appMenu
+
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editItem.submenu = editMenu
+        editMenu.addItem(NSMenuItem(
+            title: "Undo",
+            action: Selector(("undo:")),
+            keyEquivalent: "z"
+        ))
+        let redoItem = NSMenuItem(
+            title: "Redo",
+            action: Selector(("redo:")),
+            keyEquivalent: "z"
+        )
+        redoItem.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(redoItem)
+        editMenu.addItem(.separator())
+        editMenu.addItem(NSMenuItem(
+            title: "Cut",
+            action: #selector(NSText.cut(_:)),
+            keyEquivalent: "x"
+        ))
+        editMenu.addItem(NSMenuItem(
+            title: "Copy",
+            action: #selector(NSText.copy(_:)),
+            keyEquivalent: "c"
+        ))
+        editMenu.addItem(NSMenuItem(
+            title: "Paste",
+            action: #selector(NSText.paste(_:)),
+            keyEquivalent: "v"
+        ))
+        editMenu.addItem(NSMenuItem(
+            title: "Select All",
+            action: #selector(NSText.selectAll(_:)),
+            keyEquivalent: "a"
+        ))
 
         let windowItem = NSMenuItem()
         mainMenu.addItem(windowItem)
@@ -479,8 +541,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Last frame of the session; earlier writes already captured
         // hides and resize-ends, this covers quit-without-hide.
         persistFloatFrame()
-        NSEvent.removeMonitor(keyMonitor as Any)
-        keyMonitor = nil
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
         findBar?.close()
         findBar = nil
         if let surface {
@@ -734,10 +798,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Launcher double-fire debounce (~200 ms) so one hotkey tap cannot
         // toggle twice (KTD4).
-        if let last = reopenTimestamp, Date().timeIntervalSince(last) < 0.2 {
+        let now = ProcessInfo.processInfo.systemUptime
+        if let last = reopenTimestamp, now - last < 0.2 {
             return false
         }
-        reopenTimestamp = Date()
+        reopenTimestamp = now
         toggle()
         return false
     }
@@ -1022,6 +1087,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         armHold = nil
     }
 
+    private func toggleFloatFindBar() {
+        guard let findBar else { return }
+        findBar.toggle()
+        if findBar.isShown {
+            focusGeneration &+= 1
+        }
+    }
+
     private func focusContent() {
         // The Ghostty surface becomes first responder via its own focus
         // path; the binding lands only after the view mounts (KTD4).
@@ -1040,11 +1113,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         generation: UInt64,
         window: OverlayWindow,
         surface: TerminalSurface,
-        remainingAttempts: Int
+        remainingAttempts: Int,
+        isRetry: Bool = false
     ) {
         guard focusGeneration == generation,
               self.surface === surface,
-              window.isVisible else { return }
+              window.isVisible,
+              findBar?.isShown != true else { return }
+        if isRetry, window.firstResponder !== window {
+            return
+        }
         surface.focus()
         guard window.firstResponder === window, remainingAttempts > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak window, weak surface] in
@@ -1053,7 +1131,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 generation: generation,
                 window: window,
                 surface: surface,
-                remainingAttempts: remainingAttempts - 1
+                remainingAttempts: remainingAttempts - 1,
+                isRetry: true
             )
         }
     }
