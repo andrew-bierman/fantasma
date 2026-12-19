@@ -18,10 +18,14 @@ fail() { echo "fantasma install failed: $*" >&2; exit 1; }
 
 command -v python3 >/dev/null || fail "python3 required to resolve the latest release"
 ASSET_INFO="$(python3 - <<'PYEOF'
-import json, urllib.request
+import json, os, urllib.request
+headers = {"Accept": "application/vnd.github+json"}
+token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+if token:
+    headers["Authorization"] = f"Bearer {token}"
 req = urllib.request.Request(
     "https://api.github.com/repos/andrew-bierman/fantasma/releases/latest",
-    headers={"Accept": "application/vnd.github+json"},
+    headers=headers,
 )
 with urllib.request.urlopen(req) as r:
     data = json.load(r)
