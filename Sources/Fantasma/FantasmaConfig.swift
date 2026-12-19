@@ -175,16 +175,23 @@ enum FantasmaConfigLoader {
     ) throws {
         guard !changes.isEmpty else { return }
         let url = try resolveSymlinkTarget(atPath: resolvePath(path, homeDirectory: homeDirectory))
-        let text: String
+        let utf8BOM: [UInt8] = [0xEF, 0xBB, 0xBF]
+        let rawData: Data
         do {
-            text = try String(contentsOf: url, encoding: .utf8)
+            rawData = try Data(contentsOf: url)
         } catch let error as CocoaError
             where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            text = ""
+            rawData = Data()
         } catch let error as POSIXError where error.code == .ENOENT {
-            text = ""
+            rawData = Data()
         }
-        let (body, hasBOM) = strippingUTF8BOM(text)
+        let hasDataBOM = rawData.starts(with: utf8BOM)
+        let payloadData = hasDataBOM ? Data(rawData.dropFirst(utf8BOM.count)) : rawData
+        guard let decoded = String(data: payloadData, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        let (body, hasTextBOM) = strippingUTF8BOM(decoded)
+        let hasBOM = hasDataBOM || hasTextBOM
         var lines = splitLinesPreservingEndings(body)
         let defaultEnding = lines.first(where: { !$0.ending.isEmpty })?.ending ?? "\n"
         for (rawKey, rawValue) in changes.sorted(by: { $0.key < $1.key }) {
@@ -226,8 +233,12 @@ enum FantasmaConfigLoader {
             }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let rendered = (hasBOM ? "\u{FEFF}" : "") + lines.map { $0.content + $0.ending }.joined()
-        try rendered.write(to: url, atomically: true, encoding: .utf8)
+        var output = Data()
+        if hasBOM {
+            output.append(contentsOf: utf8BOM)
+        }
+        output.append(Data(lines.map { $0.content + $0.ending }.joined().utf8))
+        try output.write(to: url, options: .atomic)
     }
 
     /// Load plus a primary-config readability signal. `primaryReadable` is
