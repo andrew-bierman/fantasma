@@ -51,6 +51,19 @@ struct FantasmaConfigLoadResult: Equatable {
     let config: FantasmaConfig
     let primaryReadable: Bool
     let diagnostics: [ConfigDiagnostic]
+    let hasInvalidHotkey: Bool
+
+    init(
+        config: FantasmaConfig,
+        primaryReadable: Bool,
+        diagnostics: [ConfigDiagnostic],
+        hasInvalidHotkey: Bool = false
+    ) {
+        self.config = config
+        self.primaryReadable = primaryReadable
+        self.diagnostics = diagnostics
+        self.hasInvalidHotkey = hasInvalidHotkey
+    }
 }
 
 enum FantasmaConfigLoader {
@@ -231,7 +244,7 @@ enum FantasmaConfigLoader {
     ) -> FantasmaConfigLoadResult {
         var values: [String: String] = [:]
         merge_ghostty(into: &values, path: ghosttyPath, homeDirectory: homeDirectory)
-        let (primaryReadable, diagnostics) = merge_fantasma(
+        let (primaryReadable, diagnostics, hasInvalidHotkey) = merge_fantasma(
             into: &values,
             path: path,
             homeDirectory: homeDirectory
@@ -239,7 +252,8 @@ enum FantasmaConfigLoader {
         return FantasmaConfigLoadResult(
             config: resolve(values),
             primaryReadable: primaryReadable,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            hasInvalidHotkey: hasInvalidHotkey
         )
     }
 
@@ -252,9 +266,9 @@ enum FantasmaConfigLoader {
         into values: inout [String: String],
         path: String?,
         homeDirectory: String
-    ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic]) {
+    ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         let resolved = resolvePath(path ?? defaultPath, homeDirectory: homeDirectory)
-        guard FileManager.default.fileExists(atPath: resolved) else { return (true, []) }
+        guard FileManager.default.fileExists(atPath: resolved) else { return (true, [], false) }
         guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else {
             return (
                 false,
@@ -263,11 +277,12 @@ enum FantasmaConfigLoader {
                     kind: .unreadableFile,
                     key: nil,
                     message: "Could not read config file at \(resolved)"
-                )]
+                )],
+                false
             )
         }
-        let diagnostics = parseLines(text, into: &values, validateFantasmaKeys: true)
-        return (true, diagnostics)
+        let parsed = parseLines(text, into: &values, validateFantasmaKeys: true)
+        return (true, parsed.diagnostics, parsed.hasInvalidHotkey)
     }
 
     private static func merge_ghostty(
@@ -354,8 +369,9 @@ enum FantasmaConfigLoader {
         _ text: String,
         into values: inout [String: String],
         validateFantasmaKeys: Bool
-    ) -> [ConfigDiagnostic] {
+    ) -> (diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         var diagnostics: [ConfigDiagnostic] = []
+        var lastHotkeyInvalid = false
         let rawLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for (index, rawLine) in rawLines.enumerated() {
             let lineNumber = index + 1
@@ -391,6 +407,9 @@ enum FantasmaConfigLoader {
             if value.isEmpty {
                 if key == "hotkey" {
                     values[key] = ""
+                    if validateFantasmaKeys {
+                        lastHotkeyInvalid = false
+                    }
                     continue
                 }
                 if validateFantasmaKeys {
@@ -414,6 +433,9 @@ enum FantasmaConfigLoader {
                     continue
                 }
                 guard isValidValue(value, for: key) else {
+                    if key == "hotkey" {
+                        lastHotkeyInvalid = true
+                    }
                     diagnostics.append(ConfigDiagnostic(
                         line: lineNumber,
                         kind: .invalidValue,
@@ -422,10 +444,13 @@ enum FantasmaConfigLoader {
                     ))
                     continue
                 }
+                if key == "hotkey" {
+                    lastHotkeyInvalid = false
+                }
             }
             values[key] = value
         }
-        return diagnostics
+        return (diagnostics, lastHotkeyInvalid)
     }
 
     /// Unwraps a single outer double-quoted or single-quoted string.
