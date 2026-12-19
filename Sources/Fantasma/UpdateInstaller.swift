@@ -10,7 +10,7 @@ enum UpdateInstaller {
 
     @MainActor
     static func install(_ release: UpdateRelease, replacing app: URL) async throws {
-        try validateBundleDirectory(app)
+        try validateAppBundle(app)
         let staged = try await Task.detached(priority: .userInitiated) {
             try await stage(release, beside: app)
         }.value
@@ -20,8 +20,8 @@ enum UpdateInstaller {
             if !retainBackup { try? FileManager.default.removeItem(at: folder) }
         }
 
-        try validateBundleDirectory(app)
-        try validateBundleDirectory(staged)
+        try validateAppBundle(app)
+        try validateAppBundle(staged)
         try swap(app, staged)
         do {
             let configuration = NSWorkspace.OpenConfiguration()
@@ -59,7 +59,7 @@ enum UpdateInstaller {
 
             let candidate = candidateURL(in: folder, version: release.version)
             try validateBundleDirectory(candidate.deletingLastPathComponent())
-            try validateBundleDirectory(candidate)
+            try validateAppBundle(candidate)
             guard bundleVersion(at: candidate) == release.version.description else {
                 throw Failure("The downloaded app has an unexpected version.")
             }
@@ -96,6 +96,24 @@ enum UpdateInstaller {
         let values = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isSymbolicLink == false, values.isDirectory == true else {
             throw Failure("The app bundle must be a directory, not a symbolic link or file.")
+        }
+    }
+
+    static func validateAppBundle(_ url: URL) throws {
+        try validateBundleDirectory(url)
+        let bundleURL = URL(fileURLWithPath: url.path, isDirectory: false)
+        guard bundleURL.pathExtension == "app" else {
+            throw Failure("The update target must be an .app bundle.")
+        }
+        let contentsURL = bundleURL.appendingPathComponent("Contents", isDirectory: false)
+        let contentsValues = try? contentsURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard contentsValues?.isSymbolicLink == false, contentsValues?.isDirectory == true else {
+            throw Failure("The app bundle is missing a valid Contents directory.")
+        }
+        let infoPlistURL = contentsURL.appendingPathComponent("Info.plist", isDirectory: false)
+        let infoPlistValues = try? infoPlistURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard infoPlistValues?.isSymbolicLink == false, infoPlistValues?.isRegularFile == true else {
+            throw Failure("The app bundle is missing a valid Contents/Info.plist.")
         }
     }
 
