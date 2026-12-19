@@ -3,56 +3,56 @@
 ## Current distribution
 
 The signed, notarized GitHub ZIP is the working baseline for Apple silicon
-on macOS 14 or later. At **16:31 UTC on December 15, 2026**, GitHub listed
-**v0.4.14** as the latest release. The tag and its `VERSION` resolve to
-`c5ba856ac0dd5ef049e17c1007a1d7d254a75242` and `0.4.14`.
-Andrew confirms the launch candidate, distribution channels and the
-calendar date for 08:00 Mountain Time.
-[Release](https://github.com/andrew-bierman/fantasma/releases/tag/v0.4.14)
+on macOS 14 or later. The latest published release is **v0.4.19** (published
+**2026-12-18 UTC**). The tag and its `VERSION` resolve to
+`4b2e1c528e82eebdd255b105265afe9a733b304c` and `0.4.19`.
+[Release](https://github.com/andrew-bierman/fantasma/releases/tag/v0.4.19)
 
 | Evidence | Result |
 | --- | --- |
-| macOS CI | `build-test` passed the installer regression, Swift build and unit tests, and app assembly at the tagged SHA. [CI run](https://github.com/andrew-bierman/fantasma/actions/runs/47177452859) |
-| Publishing | The same SHA passed signing, notarization, Gatekeeper before packaging, and extracted-app signature, staple and bundle checks. The publish job succeeded. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/47177472720) · [Publishing artifact](https://github.com/andrew-bierman/fantasma/actions/runs/47177472720/artifacts/15761937284) |
-| ZIP integrity | The downloaded `Fantasma-0.4.14-arm64.zip` passed `unzip -tq`. SHA-256 `0a2eae663281bf77a1ff844ddde9bb39a7a586840d9d649c368920ccfa13fefa` matched the GitHub asset digest and the inner ZIP from the publishing run. The two ZIPs were byte-identical. The release and publishing artifact each contained the ZIP alone. [Exact ZIP](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.14/Fantasma-0.4.14-arm64.zip) |
-| Historical preflight | Signing and packaged-app checks passed at the same SHA and the publish job was skipped. Its inner ZIP SHA-256 is `7cffe00e5be4e691e0a799b42109efbb14de61ff735ddc9357060c78ea7363a8`. Use the publishing artifact for comparison with the public ZIP. [Preflight run](https://github.com/andrew-bierman/fantasma/actions/runs/47773413536) · [Preflight artifact](https://github.com/andrew-bierman/fantasma/actions/runs/47773413536/artifacts/16039856177) |
-| New candidate | The refreshed `main` at `aeacda44aaffe5b6a014c9f24dcc5881b7d66992` had `VERSION` `0.4.18` and passing macOS CI. The tag and release-dispatch lookups at the snapshot returned no `v0.4.18` tag or release run at that SHA. Andrew or the release owner selects the candidate. Refresh the SHA, CI and preflight if `main` moves, including through the docs PR. [Main CI](https://github.com/andrew-bierman/fantasma/actions/runs/49572441566) |
-| Mac and Homebrew | Device integrity, install, launch and behavior are pending operator receipts. The remote Homebrew cask matched the public ZIP. The cask installation receipt is pending if Andrew selects Homebrew. [Mac handoff](#apple-silicon-operator-handoff) · [Homebrew receipt](#v0414-artifact-comparison) |
+| macOS CI | `build-test` passed the installer regression, Swift build and unit tests, and app assembly at the tagged SHA. [CI run](https://github.com/andrew-bierman/fantasma/actions/runs/50197220865) |
+| Publishing | The same SHA passed signing, notarization, Gatekeeper before packaging, and extracted-app signature, staple, and bundle checks. The publish job succeeded and uploaded both the ZIP and `.sha256` sidecar. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/50197221683) · [Publishing artifact](https://github.com/andrew-bierman/fantasma/actions/runs/50197221683/artifacts/17182951834) |
+| ZIP and sidecar | `Fantasma-0.4.19-arm64.zip` SHA-256 `9919ed425d9b5df95baca2c19618fba8aee2a001fddcf91216196c0d8348d5ed` matches the GitHub asset digest and its published `Fantasma-0.4.19-arm64.zip.sha256` sidecar. [Exact ZIP](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip) · [Sidecar](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip.sha256) |
+| Homebrew tap & live install | `andrew-bierman/homebrew-tap` cask `0.4.19` at `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960` matches the public ZIP and SHA-256 and passed live installation, Gatekeeper, stapler, and `+verify-bundle` checks on Apple M4 macOS `27.3` (`Homebrew 7.0.21`). [Homebrew receipt](#v0419-artifact-comparison-and-homebrew-install) |
+| Development head | `main` is at `427023f87b34af69090c72cd71b1a1f83f5e505b` (`VERSION` `0.4.21`) with post-`v0.4.19` E2E, installer CI, and unit test improvements (`#66`, `#67`, `#70`, `#71`). Automated CI verifies `install.sh` against the latest published release. |
 
 ## Install on Apple silicon
 
 Use macOS 14 or later.
 
-- **Signed ZIP.** Download `Fantasma-<version>-arm64.zip` from Releases.
-  Verify the ZIP and extracted app in step 3 of
-  [Prepare and verify a candidate](#prepare-and-verify-a-candidate). Move
-  `Fantasma.app` to `/Applications` or `~/Applications`, then open it.
-  Set `installed_app` to the actual installed path and run the bundled CLI.
+- **Signed ZIP.** Download `Fantasma-<version>-arm64.zip` and its matching
+  `.zip.sha256` sidecar from Releases. Verify the ZIP and extracted app in
+  step 3 of [Prepare and verify a candidate](#prepare-and-verify-a-candidate).
+  Move `Fantasma.app` to `/Applications` or `~/Applications`, then open it.
+  Set `installed_app` to the actual installed path and verify the bundled CLI:
 
   ```bash
   installed_app="/Applications/Fantasma.app"  # Adjust to the installed path.
-  "$installed_app/Contents/MacOS/Fantasma" +list-themes
+  "$installed_app/Contents/MacOS/Fantasma" +verify-bundle
+  "$installed_app/Contents/MacOS/Fantasma" +show-config
   ```
 
-  Attach the printed theme list to the clean-install receipt.
+  Note: `+list-themes` exits `0` with empty output under the current
+  `libghostty-spm` pin because the theme catalog registry is empty at runtime
+  ([Engine limits](configuration.md#known-engine-limits)).
   [Latest release](https://github.com/andrew-bierman/fantasma/releases/latest)
-- **Root installer.** The installer on `main` requires the latest GitHub
-  release to provide the signed ZIP and its matching `.zip.sha256` sidecar.
-  The v0.4.14 release has only the ZIP. Use the signed ZIP instructions above
-  for that release. Once both assets are available, the command below uses
-  Bash, Python 3, `curl`, `unzip`, and `shasum` or `sha256sum` to verify the
-  archive and install and open the app. The default destination is
-  `/Applications` when writable and `~/Applications` otherwise. Add
-  `~/.local/bin` to `PATH` for the installed CLI link.
+- **Root installer.** `install.sh` fetches the latest GitHub release's signed
+  ZIP and its matching `.zip.sha256` sidecar (published together since
+  `v0.4.19`). The command below uses Bash, Python 3, `curl`, `unzip`, and
+  `shasum` or `sha256sum` to verify the archive, install and open the app, and
+  link the CLI. The default destination is `/Applications` when writable and
+  `~/Applications` otherwise. Add `~/.local/bin` to `PATH` for the installed
+  CLI link.
 - **Homebrew.** With Homebrew installed, run
-  `brew install --cask andrew-bierman/tap/fantasma`. The tap's `0.4.14` cask
-  points to the same ZIP and SHA-256 as the v0.4.14 release.
+  `brew install --cask andrew-bierman/tap/fantasma`. The tap's `0.4.19` cask
+  points to the same ZIP and SHA-256 as the `v0.4.19` release.
   [Fantasma cask](https://github.com/andrew-bierman/homebrew-tap/blob/main/Casks/fantasma.rb)
 - **Source build.** Clone the repo, check out the desired revision, then run
   `scripts/install.sh` from the checkout. Use the Xcode 26 or newer toolchain
   with Swift tools 6.2 and network access for the initial GhosttyKit download.
   The script builds an ad hoc signed app, installs and launches it in
-  `~/Applications`, and links the CLI.
+  `/Applications` when writable (`~/Applications` otherwise), and links the CLI
+  into `~/.local/bin/fantasma`.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash
@@ -76,33 +76,23 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
    files from that same artifact. Record the run URL, full run SHA, and
    artifact name. [Release workflow](../.github/workflows/release.yml)
 3. On an authorized Apple silicon Mac, place the candidate ZIP and its
-   sidecar, when available, in an empty test directory. In that directory,
-   set the candidate version and ZIP filename before checking the checksum.
+   `.zip.sha256` sidecar in an empty test directory. In that directory, set
+   the candidate version and ZIP filename, verify the sidecar, and print the
+   digest:
 
    ```bash
-   version=0.4.14  # Use the candidate's VERSION.
+   version=0.4.19  # Use the candidate's VERSION.
    zip="Fantasma-${version}-arm64.zip"
-   ```
-
-   For published v0.4.14, print the digest and compare it with
-   [Current distribution](#current-distribution).
-
-   ```bash
-   shasum -a 256 "$zip"
-   ```
-
-   For a candidate with a sidecar, verify the sidecar and print the digest.
-
-   ```bash
    shasum -a 256 -c "$zip.sha256" && shasum -a 256 "$zip"
    ```
 
-   Expect `OK` when checking a sidecar. Continue only after the computed
-   digest matches the published evidence or the candidate's sidecar.
-   Record the check output and ZIP digest with the full run SHA. The workflow
-   checks Gatekeeper against the signed app before packaging and checks the
-   signature, staple and bundle on the extracted app. Run Gatekeeper on the
-   extracted app too. Record the command results.
+   Expect `OK` from the sidecar check and confirm the printed digest matches
+   [Current distribution](#current-distribution) (for a published release) or
+   the candidate artifact. Record the check output and ZIP digest with the
+   full run SHA. The workflow checks Gatekeeper against the signed app before
+   packaging and checks the signature, staple, and bundle on the extracted
+   app. Run Gatekeeper on the extracted app too and record the command
+   results:
 
    ```bash
    mkdir -p extracted
@@ -162,27 +152,22 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
 
 ## Apple silicon operator handoff
 
-Andrew names the authorized Mac operator. Start with the
-[v0.4.14 public ZIP](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.14/Fantasma-0.4.14-arm64.zip)
-unless Andrew selects a replacement and the release owner supplies its
-exact SHA, ZIP and matching CI. Use a dedicated Apple silicon test profile
-on macOS 14 or later and follow the [GUI smoke runbook](local-gui-smoke.md).
+When verifying a new release candidate on a dedicated Apple silicon macOS 14+
+test session, start with the published ZIP (currently
+[v0.4.19](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip))
+or the selected `publish=false` Actions artifact, and follow the
+[GUI smoke runbook](local-gui-smoke.md) and `scripts/e2e.sh`.
 
-Record the date in UTC, Mac model, architecture and OS, full candidate SHA,
-tag or Actions artifact, ZIP URL and computed SHA-256, and installed app
-version and absolute path. Attach the observed commands, results and failing
-step, if any, to the corresponding Fantasma tracker.
+Record the date in UTC, Mac model, architecture and macOS version, full
+candidate SHA, tag or Actions artifact, ZIP URL and computed SHA-256,
+installed app version and absolute path, and observed command results (signing,
+Gatekeeper, stapler, `+verify-bundle`, `scripts/e2e.sh` / `scripts/smoke.sh`,
+and Homebrew install/upgrade if applicable). Attach the receipt to the
+corresponding GitHub issue.
 
-| Tracker and owner | Pending receipt |
-| --- | --- |
-| `ft-v6mn` · authorized Mac operator | Match the digest, verify the signature, Gatekeeper, staple and bundle after extraction, then record clean install and first launch, CLI output and working float and tiled terminals. |
-| `ft-fa9q` · authorized Mac operator after `ft-v6mn` | Record `SMOKE OK` or the failure step, focus and dismiss/reopen results, both shell marker outputs and config/state restoration. Use the candidate procedure above and record the smoke script checkout SHA. |
-| `ft-l38` · authorized Mac and SSH test operator | Verify settings retention and reconnect on the signed v0.4.13-to-v0.4.14 upgrade. Record both candidate identities and paths. Include the in-app update and relaunch result when a newer signed build is available. |
-| `ft-v9t` · macOS maintainer, with `ft-3e00` for test alignment | Record menu and Cmd+, access from both focus modes, independent Cmd+N and Cmd+T windows, and the preserved terminal session. |
-| `ft-5zm7z` · release owner, for a selected replacement | Attach the published sidecar and ZIP comparison, live installer and CLI link result. If Andrew selects Homebrew, include the cask revision and same-version install or upgrade evidence. |
-
-The GitHub Actions receipts cover checks on the runner. Attach the device
-result before marking the corresponding operator gate complete.
+The GitHub Actions receipts cover checks on the runner (`build-test`,
+`release-health`, and live `install.sh` E2E). Attach interactive Accessibility
+GUI receipts from a real Mac before closing macOS-only validation issues.
 
 ## Version policy and signing secrets
 
@@ -204,7 +189,7 @@ to the `main` branch.
 ## Publish the GitHub release
 
 Andrew or the authorized release owner owns the live dispatch. The
-`v0.4.14` tag and its asset are already published. Any new release needs a
+`v0.4.19` tag and its assets are already published. Any new release needs a
 merged commit with an unused `VERSION`.
 
 1. Coordinate a stable `main` through dispatch. Set `version` to the prepared
@@ -272,7 +257,7 @@ use the manual comparison below.
   set -euo pipefail
   fail() { printf '%s\n' "Verification failed: $*" >&2; exit 1; }
 
-  version=0.4.14
+  version=0.4.19
   repo=andrew-bierman/fantasma
   tap=andrew-bierman/homebrew-tap
   tag="v$version"
@@ -396,13 +381,15 @@ Expect `arm64` and macOS 14 or later. Choose `install` for a fresh test host
 or `upgrade` for a host with an older Fantasma cask. In this Bash block, set
 `version` to the verified release, `action` to the chosen command, and
 `appdir` to the host's configured Homebrew app directory if it differs from
-`/Applications`. For v0.4.14 and other releases supporting `+verify-bundle`,
-run the final command through the verified Homebrew link.
+`/Applications`. For `v0.4.19` and other releases supporting `+verify-bundle`,
+run `+verify-bundle` directly against the bundle executable and verify the
+Homebrew CLI symlink separately (symlinked `+verify-bundle` resolution is
+tracked in [Issue #75](https://github.com/andrew-bierman/fantasma/issues/75)).
 
 ```bash
 (
   set -euo pipefail
-  version=0.4.14
+  version=0.4.19
   action=install
   cask=andrew-bierman/tap/fantasma
   appdir=/Applications
@@ -419,12 +406,17 @@ run the final command through the verified Homebrew link.
   printf 'Installed app: %s (%s)\n' "$app" "$bundle_version"
   [[ "$bundle_version" == "$version" ]]
 
+  codesign --verify --deep --strict "$app"
+  spctl -a -vv "$app"
+  xcrun stapler validate "$app"
+
   link="$(brew --prefix)/bin/fantasma"
   executable="$app/Contents/MacOS/Fantasma"
   [[ -L "$link" && -x "$link" && "$link" -ef "$executable" ]]
   printf 'Homebrew CLI: %s -> %s\n' "$link" "$(readlink "$link")"
   printf 'CLI on PATH: %s\n' "$(command -v fantasma || true)"
-  "$link" +verify-bundle
+  "$executable" +verify-bundle
+  "$link" --help >/dev/null
 )
 ```
 
@@ -460,16 +452,16 @@ refreshed Homebrew checkout or a historical pin.
 | Homebrew | Architecture, macOS and Homebrew versions, refreshed tap revision, command and result, installed cask and app versions, CLI target and smoke result |
 | Handoff | Sync result or pending check and next command |
 
-#### v0.4.14 artifact comparison
+#### v0.4.19 artifact comparison and Homebrew install
 
 | Field | Result |
 | --- | --- |
-| Date and release | 2026-12-15 UTC. Tag `v0.4.14` resolved to `c5ba856ac0dd5ef049e17c1007a1d7d254a75242` with `VERSION` `0.4.14`. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/47177472720) |
-| ZIP | `https://github.com/andrew-bierman/fantasma/releases/download/v0.4.14/Fantasma-0.4.14-arm64.zip`. Downloaded SHA-256 `0a2eae663281bf77a1ff844ddde9bb39a7a586840d9d649c368920ccfa13fefa` matched the release digest, the publishing-run ZIP and the remote cask pin. |
-| Sidecar and archive | No sidecar was listed. `unzip -tq` passed. The ZIP contained `Fantasma-0.4.14/Fantasma.app/Contents/Info.plist` and executable `Fantasma-0.4.14/Fantasma.app/Contents/MacOS/Fantasma`. |
-| Cask | Version, expanded URL, digest, app path and `fantasma` target matched at observed remote `main` `484f5bfd2a83563e5a5496ba70f874b8aca2fd18`. [Observed remote cask](https://github.com/andrew-bierman/homebrew-tap/blob/484f5bfd2a83563e5a5496ba70f874b8aca2fd18/Casks/fantasma.rb) |
-| Homebrew | Pending. The comparison host was x86_64 Linux. On Apple silicon macOS, run `brew update` and verify the served cask, then run `brew install --cask andrew-bierman/tap/fantasma` on a fresh test host or `brew upgrade --cask andrew-bierman/tap/fantasma` for an older installation. Record the installed versions, CLI target and `+verify-bundle` result. |
-| Handoff | Artifact comparison passed. Tap sync confirmation is pending the Homebrew install check. |
+| Date and release | Published 2026-12-18 UTC (`2026-12-18T01:05:01Z`). Tag `v0.4.19` resolved to `4b2e1c528e82eebdd255b105265afe9a733b304c` with `VERSION` `0.4.19`. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/50197221683) |
+| ZIP | `https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip`. SHA-256 `9919ed425d9b5df95baca2c19618fba8aee2a001fddcf91216196c0d8348d5ed` matched the release asset digest, sidecar, and remote cask pin. |
+| Sidecar and archive | `Fantasma-0.4.19-arm64.zip.sha256` published alongside the ZIP. Archive contains `Fantasma-0.4.19/Fantasma.app` with `CFBundleShortVersionString` `0.4.19`. |
+| Cask | Version `0.4.19`, expanded URL, SHA-256, app path, and `fantasma` target matched at `andrew-bierman/homebrew-tap` commit `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960`. [Observed remote cask](https://github.com/andrew-bierman/homebrew-tap/blob/2bd7cc4fe0f4277a5ae05e5924600e73cc38f960/Casks/fantasma.rb) |
+| Homebrew | Verified on Apple M4 (`arm64`), macOS `27.3` (Build `26C62`), `Homebrew 7.0.21`, tap `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960`. `brew install --cask andrew-bierman/tap/fantasma` installed `0.4.19` at `/Applications/Fantasma.app`; `/opt/homebrew/bin/fantasma -> /Applications/Fantasma.app/Contents/MacOS/Fantasma`; `codesign --verify --deep --strict` OK; `spctl -a -vv` accepted (`Notarized Developer ID`, team `666HGMV2LU`); `xcrun stapler validate` passed; `/Applications/Fantasma.app/Contents/MacOS/Fantasma +verify-bundle` passed (`Ghostty initialized using packaged resources.`). |
+| Handoff | Artifact comparison, tap sync, and live Apple silicon Homebrew install verified for `v0.4.19` ([Issue #62](https://github.com/andrew-bierman/fantasma/issues/62)). Symlinked `+verify-bundle` follow-up tracked in [Issue #75](https://github.com/andrew-bierman/fantasma/issues/75). |
 
 ## TestFlight if required
 
@@ -478,7 +470,7 @@ If he selects TestFlight, Andrew assigns the archive owner and confirms the
 following prerequisites. The repository builds a Swift package and
 assembles the Developer ID ZIP with a shell script. It has no checked-in archivable macOS
 app project or shared Archive scheme. The ZIP's bundle ID is
-`com.andrewbierman.fantasma`, its version and build are both `0.4.14`, and
+`com.andrewbierman.fantasma`, its version and build are both `0.4.19`, and
 the notarization workflow identifies Developer ID team `666HGMV2LU`.
 Andrew must confirm the archive target and scheme, App Store signing team
 and provisioning, registered bundle ID, App Store Connect macOS app record

@@ -13,8 +13,8 @@ in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
 (`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
-`copy-on-select`, `font-family`, and `command`. Unknown Ghostty directives are ignored,
-and `fantasma.conf` values win.
+`window-padding-y`, `copy-on-select`, `font-family`, and `command`. Unknown
+Ghostty directives are ignored, and `fantasma.conf` values win.
 
 Changes apply on relaunch, or run `fantasma +reload-config`. The float's last
 position and size persist to `~/Library/Application Support/Fantasma/state.toml`;
@@ -34,15 +34,27 @@ explicit `float_*` config values always win over it.
 | `link_url` | `true` | Open clicked links (allowlisted schemes only: `http`, `https`, `mailto`) |
 | `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave` (`cmd`/`ctrl`/`alt`/`shift` + a key). Re-registers live on `+reload-config` |
 | `remember_frame` | `true` | When `false`, the float ignores `state.toml` and always places from config/defaults |
-| `float_width` / `float_height` | `560` / `360` | Default float size in points (clamped to the screen) |
+| `float_width` / `float_height` | `560` / `360` | Default float size in points (clamped to the screen; config accepts ≥ `200` / `150`, interactive resize minimum is `320×180`) |
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
 | `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
+## CLI overrides
+
+- **Custom command (`--command` / `-e`):** Pass `--command <cmd>`,
+  `--command=<cmd>`, or `-e <cmd>` when launching Fantasma or with
+  `fantasma +new-window` to override the configured `command` (or default login
+  shell) for that launch or tiled window.
+- **One-shot float geometry (`+toggle-float`):** Pass `--width <n>`,
+  `--height <n>`, `--x <n>`, and/or `--y <n>` with `fantasma +toggle-float` to
+  override the next float summon's size or position in points (for example,
+  `fantasma +toggle-float --width 500 --height 320 --x 100 --y 80`). Interactive
+  resizing enforces a minimum float size of `320×180` points.
+
 ## Known engine limits
 
-Engine-limited in the current `libghostty-spm` pin: numbered link hints (no API
-to enumerate on-screen links), and the theme catalog registry is empty at
-runtime — only built-in theme statics resolve (e.g. `Dracula`); arbitrary
-names fall back to the engine default.
+Engine-limited in the current `libghostty-spm` pin (`1.6.20261003`): numbered
+link hints (no API to enumerate on-screen links), and the theme catalog
+registry is empty at runtime — only built-in theme statics resolve (e.g.
+`Dracula`); arbitrary names fall back to the engine default.

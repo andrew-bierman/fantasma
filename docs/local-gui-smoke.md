@@ -14,7 +14,7 @@ setting `app`. Use that same Bash session for candidate selection, the
 smoke script, and the manual commands that use `app`.
 
 - **Source build.** Check out the intended commit and run `scripts/build-app.sh`
-  from the checkout root with the [development toolchain](../README.md#development)
+  from the checkout root with the [development toolchain](../README.md#develop)
   (Xcode 26 or newer with Swift tools 6.2). Set `app="$PWD/Fantasma.app"`
   from that directory and record `git rev-parse HEAD`.
 - **Packaged build.** Extract the selected ZIP and set `app` to the absolute path
@@ -263,9 +263,9 @@ For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) Q
   3. Real PTY input/output (`echo fantasma-e2e`) and `LastWorkingDirectory` preservation across dismiss/re-summon.
   4. Tiled normal windows (`+new-window`), Find bar (`Cmd+F`), and font zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`).
   5. Config persistence (`hotkey` + `theme`) across relaunch.
-  6. `Check for Updates...` menu item presence.
+  6. `Check for Updates…` menu item presence.
 
 - **Optional live distribution flags (Mac mini / clean macOS user):**
   - `--require-notarized`: enforce `spctl -a -vv` Gatekeeper acceptance on a signed/notarized candidate.
-  - `--install-live`: test the README `install.sh` one-liner in an isolated `HOME` plus `brew info --cask andrew-bierman/tap/fantasma`.
+  - `--install-live`: test the `install.sh` release installer in an isolated `HOME` plus `brew info --cask andrew-bierman/tap/fantasma`.
   - `--release-integrity`: verify the latest GitHub release `.zip` and `.sha256` checksum.
