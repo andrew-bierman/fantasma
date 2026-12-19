@@ -176,4 +176,96 @@ final class LastWorkingDirectoryTests: XCTestCase {
         XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
         try FileManager.default.removeItem(at: file)
     }
+
+    func testRootEquivalentPathsAndEmbeddedNULAreRejected() throws {
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let surface = freshID()
+        tracker.activate(surface)
+
+        let invalidPaths = ["//", "///", "/.", "/..", "/./.", "/a/..", "/tmp/a\0b"]
+        for invalid in invalidPaths {
+            tracker.record(surface, directory: invalid)
+            XCTAssertNil(tracker.current, "Expected '\(invalid)' to be rejected")
+            XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
+        }
+
+        // Invalid reports must not clobber a previously recorded valid directory.
+        let validDir = try makeDirectory("valid")
+        tracker.record(surface, directory: validDir)
+        for invalid in invalidPaths {
+            tracker.record(surface, directory: invalid)
+        }
+        XCTAssertEqual(tracker.current, validDir)
+        XCTAssertEqual(tracker.spawnDirectory(), validDir)
+    }
+
+    func testUnsearchableDirectoriesFallBack() throws {
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let surface = freshID()
+        tracker.activate(surface)
+
+        for (tag, mode) in [("mode000", 0o000), ("mode600", 0o600)] {
+            let dir = try makeDirectory(tag)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: dir)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir) }
+
+            tracker.record(surface, directory: dir)
+            XCTAssertEqual(
+                tracker.spawnDirectory(),
+                "/Users/x",
+                "Expected non-searchable directory (\(tag)) to fall back"
+            )
+        }
+    }
+
+    func testSymlinkHandlingForSpawnDirectory() throws {
+        let root = try makeDirectory("symlinks")
+        let targetDir = try makeDirectory("symlink-target-dir")
+        let targetFile = (root as NSString).appendingPathComponent("target-file")
+        try Data().write(to: URL(fileURLWithPath: targetFile))
+
+        let linkToDir = (root as NSString).appendingPathComponent("link-dir")
+        let brokenLink = (root as NSString).appendingPathComponent("broken-link")
+        let linkToFile = (root as NSString).appendingPathComponent("link-file")
+
+        try FileManager.default.createSymbolicLink(atPath: linkToDir, withDestinationPath: targetDir)
+        try FileManager.default.createSymbolicLink(
+            atPath: brokenLink,
+            withDestinationPath: (root as NSString).appendingPathComponent("missing-target")
+        )
+        try FileManager.default.createSymbolicLink(atPath: linkToFile, withDestinationPath: targetFile)
+
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let surface = freshID()
+        tracker.activate(surface)
+
+        tracker.record(surface, directory: linkToDir)
+        XCTAssertEqual(tracker.spawnDirectory(), linkToDir)
+
+        tracker.record(surface, directory: brokenLink)
+        XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
+
+        tracker.record(surface, directory: linkToFile)
+        XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
+    }
+
+    func testRemoveOnInactiveSurfacePreservesLastKnown() throws {
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let activeSurface = freshID()
+        let inactiveSurface = freshID()
+        let activeDir = try makeDirectory("active-preserved")
+        let inactiveDir = try makeDirectory("inactive-ignored")
+
+        tracker.activate(activeSurface)
+        tracker.record(activeSurface, directory: activeDir)
+        tracker.remove(activeSurface)
+        XCTAssertNil(tracker.current)
+        XCTAssertEqual(tracker.spawnDirectory(), activeDir)
+
+        // Removing an inactive surface with its own recorded directory must not overwrite lastKnown.
+        tracker.record(inactiveSurface, directory: inactiveDir)
+        tracker.remove(inactiveSurface)
+        XCTAssertNil(tracker.current)
+        XCTAssertEqual(tracker.spawnDirectory(), activeDir)
+    }
 }
