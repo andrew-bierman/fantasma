@@ -193,26 +193,33 @@ enum FantasmaConfigLoader {
                   key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
             else { continue }
             let value = sanitizeSettingValue(rawValue)
-            let formattedValue = formatSettingValue(value)
             let matches = lines.indices.filter { index in
                 let line = lines[index].content.trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
                 return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == key
             }
+            let renderedAssignment: String?
             if value.isEmpty {
-                for index in matches.reversed() { lines.remove(at: index) }
-            } else if let last = matches.last {
-                // Update the winning assignment in place and drop earlier active
-                // duplicates (including dash/snake aliases) while preserving line endings.
-                lines[last].content = "\(key) = \(formattedValue)"
-                for index in matches.dropLast().reversed() {
-                    lines.remove(at: index)
+                renderedAssignment = clearableKeys.contains(key) ? "\(key) =" : nil
+            } else {
+                renderedAssignment = "\(key) = \(formatSettingValue(value))"
+            }
+            if let assignment = renderedAssignment {
+                if let last = matches.last {
+                    // Update the winning assignment in place and drop earlier active
+                    // duplicates (including dash/snake aliases) while preserving line endings.
+                    lines[last].content = assignment
+                    for index in matches.dropLast().reversed() {
+                        lines.remove(at: index)
+                    }
+                } else {
+                    if let lastIndex = lines.indices.last, lines[lastIndex].ending.isEmpty {
+                        lines[lastIndex].ending = defaultEnding
+                    }
+                    lines.append(ConfigFileLine(content: assignment, ending: defaultEnding))
                 }
             } else {
-                if let lastIndex = lines.indices.last, lines[lastIndex].ending.isEmpty {
-                    lines[lastIndex].ending = defaultEnding
-                }
-                lines.append(ConfigFileLine(content: "\(key) = \(formattedValue)", ending: defaultEnding))
+                for index in matches.reversed() { lines.remove(at: index) }
             }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -341,6 +348,16 @@ enum FantasmaConfigLoader {
         "command",
     ]
 
+    /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
+    /// valid and clears/overrides any inherited Ghostty or prior value.
+    private static let clearableKeys: Set<String> = [
+        "hotkey",
+        "command",
+        "font_family",
+        "theme_light",
+        "theme_dark",
+    ]
+
     private static func isValidValue(_ value: String, for key: String) -> Bool {
         switch key {
         case "font_size":
@@ -409,9 +426,9 @@ enum FantasmaConfigLoader {
                 continue
             }
             if value.isEmpty {
-                if key == "hotkey" {
+                if clearableKeys.contains(key) {
                     values[key] = ""
-                    if validateFantasmaKeys {
+                    if validateFantasmaKeys && key == "hotkey" {
                         lastHotkeyInvalid = false
                     }
                     continue
