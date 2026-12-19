@@ -49,14 +49,15 @@ enum UpdateInstaller {
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw Failure("GitHub couldn’t provide the update download.")
             }
-            let sha256 = SHA256.hash(data: try Data(contentsOf: download, options: .mappedIfSafe))
-                .map { String(format: "%02x", $0) }.joined()
-            guard sha256 == release.sha256 else { throw Failure("The download checksum doesn’t match the release.") }
+            guard try sha256Hex(of: download) == release.sha256 else {
+                throw Failure("The download checksum doesn’t match the release.")
+            }
             try run("/usr/bin/ditto", ["-x", "-k", download.path, folder.path], failure: "The update ZIP couldn’t be opened.")
 
-            let candidate = folder.appendingPathComponent("Fantasma-\(release.version)/Fantasma.app")
-            guard Bundle(url: candidate)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-                    == release.version.description else { throw Failure("The downloaded app has an unexpected version.") }
+            let candidate = candidateURL(in: folder, version: release.version)
+            guard bundleVersion(at: candidate) == release.version.description else {
+                throw Failure("The downloaded app has an unexpected version.")
+            }
             let requirement = #"=anchor apple generic and identifier "com.andrewbierman.fantasma" and certificate leaf[subject.OU] = "666HGMV2LU" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
             try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, candidate.path],
                     failure: "The download isn’t signed by Fantasma’s developer.")
@@ -69,6 +70,19 @@ enum UpdateInstaller {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
+    }
+
+    static func sha256Hex(of fileURL: URL) throws -> String {
+        SHA256.hash(data: try Data(contentsOf: fileURL, options: .mappedIfSafe))
+            .map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func candidateURL(in folder: URL, version: FantasmaVersion) -> URL {
+        folder.appendingPathComponent("Fantasma-\(version)/Fantasma.app")
+    }
+
+    static func bundleVersion(at appURL: URL) -> String? {
+        Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     }
 
     static func swap(_ installed: URL, _ staged: URL) throws {
