@@ -43,7 +43,8 @@ printf '%s' "$SPCTL_OUT" | grep -qi "notarized" || {
   exit 1
 }
 
-"$CLI" +verify-bundle
+"$APP/Contents/MacOS/Fantasma" +verify-bundle
+"$CLI" --help >/dev/null
 
 LATEST_VERSION="$(python3 - <<'PYEOF'
 import json, os, urllib.request
