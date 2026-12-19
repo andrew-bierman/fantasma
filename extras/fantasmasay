@@ -25,6 +25,7 @@ repeat_str() {
 lines=()
 max_len=0
 while IFS= read -r line; do
+  line="${line%$'\r'}"
   lines+=("$line")
   if (( ${#line} > max_len )); then
     max_len=${#line}
