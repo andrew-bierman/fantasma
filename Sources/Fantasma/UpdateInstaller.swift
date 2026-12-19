@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Darwin
+import Dispatch
 import Foundation
 
 enum UpdateInstaller {
@@ -49,7 +50,14 @@ enum UpdateInstaller {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
         do {
-            let (download, response) = try await URLSession.shared.download(from: release.archiveURL)
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.timeoutIntervalForRequest = 60
+            configuration.timeoutIntervalForResource = 300
+            configuration.urlCache = nil
+            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+            let session = URLSession(configuration: configuration)
+            defer { session.finishTasksAndInvalidate() }
+            let (download, response) = try await session.download(from: release.archiveURL)
             defer { try? FileManager.default.removeItem(at: download) }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw Failure("GitHub couldn’t provide the update download.")
@@ -351,14 +359,40 @@ enum UpdateInstaller {
         }
     }
 
-    private static func run(_ executable: String, _ arguments: [String], failure: String) throws {
+    static func run(
+        _ executable: String,
+        _ arguments: [String],
+        timeout: TimeInterval = 60,
+        failure: String
+    ) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { @Sendable _ in
+            exited.signal()
+        }
+
         try process.run()
-        process.waitUntilExit()
-        guard process.terminationStatus == 0 else { throw Failure(failure) }
+
+        let deadline: DispatchTime = .now() + max(0, timeout)
+        if exited.wait(timeout: deadline) == .timedOut {
+            process.terminate()
+            if exited.wait(timeout: .now() + 0.5) == .timedOut {
+                let pid = process.processIdentifier
+                if process.isRunning, pid > 0 {
+                    _ = kill(pid, SIGKILL)
+                    _ = exited.wait(timeout: .now() + 0.5)
+                }
+            }
+            throw Failure(failure)
+        }
+
+        guard process.terminationReason == .exit, process.terminationStatus == 0 else {
+            throw Failure(failure)
+        }
     }
 }
