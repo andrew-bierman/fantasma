@@ -27,6 +27,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Verify release tag does not already exist
+        if: inputs.publish
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$version"
+          status=0
+          git ls-remote --exit-code --tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$tag" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "::error::Tag $tag already exists. Bump VERSION before publishing."
+            exit 1
+          fi
+          [ "$status" -eq 2 ] || exit "$status"
+
       - name: Test and build
         run: |
           swift test -q
@@ -94,10 +109,19 @@ jobs:
         run: |
           set -euo pipefail
           extracted="$(mktemp -d "$RUNNER_TEMP/fantasma-package.XXXXXX")"
+          trap 'rm -rf "$extracted"' EXIT
           ditto -x -k "Fantasma-$VERSION-arm64.zip" "$extracted"
           app="$extracted/Fantasma-$VERSION/Fantasma.app"
-          codesign --verify --deep --strict "$app"
+          codesign --verify --deep --strict \
+            -R '=anchor apple generic and identifier "com.andrewbierman.fantasma" and certificate leaf[subject.OU] = "666HGMV2LU" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
+            "$app"
+          syspolicy_check distribution "$app"
           xcrun stapler validate "$app"
+          plist_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          if [ "$plist_version" != "$VERSION" ]; then
+            echo "::error::Info.plist version ($plist_version) != VERSION ($VERSION)"
+            exit 1
+          fi
           "$app/Contents/MacOS/Fantasma" +verify-bundle
 
       - name: Upload signed ZIP
@@ -153,16 +177,25 @@ jobs:
         run: |
           set -euo pipefail
           tag="v$VERSION"
+          zip_name="Fantasma-$VERSION-arm64.zip"
+          sha_name="${zip_name}.sha256"
           verify_dir="$RUNNER_TEMP/verify-release"
           mkdir -p "$verify_dir"
           gh release download "$tag" \
             --repo "$GITHUB_REPOSITORY" \
             --dir "$verify_dir" \
-            --pattern "Fantasma-$VERSION-arm64.zip" \
-            --pattern "Fantasma-$VERSION-arm64.zip.sha256"
+            --pattern "$zip_name" \
+            --pattern "$sha_name"
           cd "$verify_dir"
           if command -v shasum >/dev/null; then
-            shasum -a 256 -c "Fantasma-$VERSION-arm64.zip.sha256"
+            shasum -a 256 -c "$sha_name"
           else
-            sha256sum -c "Fantasma-$VERSION-arm64.zip.sha256"
+            sha256sum -c "$sha_name"
+          fi
+          expected_sha="$(awk 'NR==1 { print tolower($1) }' "$sha_name")"
+          asset_digest="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" \
+            --jq ".assets[] | select(.name == \"$zip_name\") | .digest // \"\"")"
+          if [ "$asset_digest" != "sha256:$expected_sha" ]; then
+            echo "::error::Published asset digest ($asset_digest) != sha256:$expected_sha"
+            exit 1
           fi
