@@ -21,6 +21,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Shell and Python syntax checks
+        run: |
+          bash -n install.sh scripts/*.sh .github/scripts/*.sh
+          python3 -m py_compile .github/scripts/*.py
+
       - name: Release drift & asset unit tests
         run: python3 .github/scripts/check-release-drift.py --self-test
 
