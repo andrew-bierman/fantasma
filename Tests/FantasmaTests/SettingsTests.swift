@@ -272,4 +272,30 @@ final class SettingsTests: XCTestCase {
         XCTAssertTrue(bomLoaded.diagnostics.isEmpty)
         XCTAssertEqual(bomLoaded.config.theme, "Nord")
     }
+
+    func testClearingGhosttyInheritedCommandAndFontFamilyPersistsOverride() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("ghostty.conf")
+        try """
+        command = /usr/bin/env fish
+        font-family = JetBrains Mono
+        """.write(to: ghostty, atomically: true, encoding: .utf8)
+
+        let initial = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+        XCTAssertEqual(initial.command, "/usr/bin/env fish")
+
+        var cleared = initial
+        cleared.command = ""
+        try FantasmaConfigLoader.saveSettings(cleared.changes(from: initial), path: path.path)
+        try FantasmaConfigLoader.saveSettings(["font_family": ""], path: path.path)
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertNil(result.config.command)
+        XCTAssertNil(result.config.fontFamily)
+        XCTAssertEqual(SettingsValues(result.config).command, "")
+    }
 }

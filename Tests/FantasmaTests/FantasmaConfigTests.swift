@@ -508,12 +508,14 @@ final class FantasmaConfigTests: XCTestCase {
     func testWhitespaceOnlyAndPaddedQuotedValuesAreTrimmedAfterUnquoting() {
         let path = writeTemp("""
         theme = "   "
+        theme_light = "   "
         font_size = " 14 "
         clear_on_open = " false "
         hotkey = "   "
         """)
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
         XCTAssertEqual(result.config.theme, "Dracula")
+        XCTAssertNil(result.config.themeLight)
         XCTAssertEqual(result.config.fontSize, 14)
         XCTAssertEqual(result.config.clearOnOpen, false)
         XCTAssertEqual(result.config.hotkey, "")
@@ -529,6 +531,25 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
         XCTAssertEqual(result.config.theme, "Nord")
         XCTAssertEqual(result.config.fontSize, 15)
+    }
+
+    func testEmptyFantasmaValuesClearGhosttyInheritedCommandAndFontFamily() {
+        let ghostty = writeTemp("""
+        command = /usr/bin/env fish
+        font-family = JetBrains Mono
+        """)
+        let fantasma = writeTemp("""
+        command =
+        font_family = ""
+        theme_light = ""
+        theme_dark =
+        """)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertNil(result.config.command)
+        XCTAssertNil(result.config.fontFamily)
+        XCTAssertNil(result.config.themeLight)
+        XCTAssertNil(result.config.themeDark)
     }
 
     @MainActor
