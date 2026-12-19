@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Tracks the working directory each live terminal surface last reported
@@ -28,10 +29,15 @@ struct LastWorkingDirectory {
 
     /// A surface emitted OSC 7. Only real filesystem paths are kept: the
     /// shell integration reports a decoded path, but anything else (a raw
-    /// file:// URL, an empty string) is unusable for spawning and would
+    /// file:// URL, an empty string, embedded NUL bytes, or root-equivalent
+    /// paths like `/`, `//`, `/.`, `/..`) is unusable for spawning and would
     /// poison every later summon, so it is dropped here.
     mutating func record(_ surface: ObjectIdentifier, directory: String) {
-        guard directory.hasPrefix("/"), directory.count > 1 else { return }
+        guard directory.hasPrefix("/"),
+              !directory.contains("\0"),
+              (directory as NSString).standardizingPath != "/" else {
+            return
+        }
         directories[surface] = directory
         if active == surface {
             lastKnown = directory
@@ -67,13 +73,15 @@ struct LastWorkingDirectory {
     }
 
     /// Where the next shell should spawn: the active surface's directory
-    /// when it still exists on disk, else the last known active directory
-    /// (preserved across float teardown under `clear_on_open`), else the
-    /// fallback.
+    /// when it still exists and is searchable on disk, else the last known
+    /// active directory (preserved across float teardown under
+    /// `clear_on_open`), else the fallback.
     func spawnDirectory(fileManager: FileManager = .default) -> String {
         for candidate in [current, lastKnown].compactMap({ $0 }) {
             var isDirectory: ObjCBool = false
-            if fileManager.fileExists(atPath: candidate, isDirectory: &isDirectory), isDirectory.boolValue {
+            if fileManager.fileExists(atPath: candidate, isDirectory: &isDirectory),
+               isDirectory.boolValue,
+               Darwin.access(candidate, X_OK) == 0 {
                 return candidate
             }
         }
