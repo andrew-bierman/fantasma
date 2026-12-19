@@ -252,13 +252,24 @@ enum FantasmaConfigLoader {
         ghosttyPath: String? = nil,
         homeDirectory: String = NSHomeDirectory()
     ) -> FantasmaConfigLoadResult {
-        var values: [String: String] = [:]
-        merge_ghostty(into: &values, path: ghosttyPath, homeDirectory: homeDirectory)
+        var ghosttyValues: [String: String] = [:]
+        merge_ghostty(into: &ghosttyValues, path: ghosttyPath, homeDirectory: homeDirectory)
+        var fantasmaValues: [String: String] = [:]
         let (primaryReadable, diagnostics, hasInvalidHotkey) = merge_fantasma(
-            into: &values,
+            into: &fantasmaValues,
             path: path,
             homeDirectory: homeDirectory
         )
+        var values = ghosttyValues
+        if fantasmaValues["theme"] != nil {
+            // An explicit base `theme` in fantasma.conf overrides a Ghostty
+            // light/dark pair rather than remaining shadowed by it.
+            values.removeValue(forKey: "theme_light")
+            values.removeValue(forKey: "theme_dark")
+        }
+        for (key, value) in fantasmaValues {
+            values[key] = value
+        }
         return FantasmaConfigLoadResult(
             config: resolve(values),
             primaryReadable: primaryReadable,
@@ -307,24 +318,93 @@ enum FantasmaConfigLoader {
         // Map recognized Ghostty keys onto Fantasma's names; unrecognized
         // directives are dropped.
         let directKeyMap: [(ghostty: String, fantasma: String)] = [
-            ("theme", "theme"),
             ("font_size", "font_size"),
             ("copy_on_select", "copy_on_select"),
             ("font_family", "font_family"),
-            ("command", "command"),
         ]
         for (ghosttyKey, fantasmaKey) in directKeyMap {
             if let value = ghosttyValues[ghosttyKey] {
                 values[fantasmaKey] = value
             }
         }
-        // Deterministic precedence: window-padding-x wins over window-padding-y
-        // when both are present in Ghostty's config.
-        if let paddingX = ghosttyValues["window_padding_x"] {
-            values["padding"] = paddingX
-        } else if let paddingY = ghosttyValues["window_padding_y"] {
-            values["padding"] = paddingY
+        if let rawTheme = ghosttyValues["theme"] {
+            let parsedTheme = parseGhosttyTheme(rawTheme)
+            if let theme = parsedTheme.theme {
+                values["theme"] = theme
+            }
+            if let light = parsedTheme.light {
+                values["theme_light"] = light
+            }
+            if let dark = parsedTheme.dark {
+                values["theme_dark"] = dark
+            }
         }
+        if let rawCommand = ghosttyValues["command"],
+           let command = normalizeGhosttyCommand(rawCommand) {
+            values["command"] = command
+        }
+        // Deterministic precedence: window-padding-x wins over window-padding-y
+        // when valid; fall back to window-padding-y whenever window-padding-x is invalid.
+        if let paddingX = parseGhosttyPadding(ghosttyValues["window_padding_x"]) {
+            values["padding"] = String(paddingX)
+        } else if let paddingY = parseGhosttyPadding(ghosttyValues["window_padding_y"]) {
+            values["padding"] = String(paddingY)
+        }
+    }
+
+    private static func normalizeGhosttyCommand(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let stripped: String
+        if trimmed.hasPrefix("direct:") {
+            stripped = String(trimmed.dropFirst("direct:".count))
+                .trimmingCharacters(in: .whitespaces)
+        } else if trimmed.hasPrefix("shell:") {
+            stripped = String(trimmed.dropFirst("shell:".count))
+                .trimmingCharacters(in: .whitespaces)
+        } else {
+            stripped = trimmed
+        }
+        return stripped.isEmpty ? nil : stripped
+    }
+
+    private static func parseGhosttyTheme(
+        _ raw: String
+    ) -> (theme: String?, light: String?, dark: String?) {
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var light: String?
+        var dark: String?
+        var recognizedPair = true
+        for part in parts {
+            if part.hasPrefix("light:") {
+                let name = String(part.dropFirst("light:".count)).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { light = name }
+            } else if part.hasPrefix("dark:") {
+                let name = String(part.dropFirst("dark:".count)).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { dark = name }
+            } else {
+                recognizedPair = false
+                break
+            }
+        }
+        if recognizedPair {
+            return (nil, light, dark)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        return (trimmed.isEmpty ? nil : trimmed, nil, nil)
+    }
+
+    private static func parseGhosttyPadding(_ raw: String?) -> Int? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        for part in parts {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            if let number = nonNegativeInt(trimmed) {
+                return number
+            }
+        }
+        return nil
     }
 
     private static let knownKeys: Set<String> = [
