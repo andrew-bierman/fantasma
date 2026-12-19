@@ -39,6 +39,30 @@ final class UpdateCheckerTests: XCTestCase {
             release: release("v0.4.12", digest: nil)))
     }
 
+    func testCheckResultAcceptsUppercaseDigestAndNormalizesToLowercase() throws {
+        let upperHex = "0123456789ABCDEF" + String(repeating: "F", count: 48)
+        guard case .available(let update) = try UpdateChecker.result(
+            currentVersion: "0.4.21",
+            release: release("v0.4.22", digest: "sha256:\(upperHex)")
+        ) else {
+            return XCTFail("A release with an uppercase SHA-256 digest should be accepted")
+        }
+        XCTAssertEqual(update.sha256, upperHex.lowercased())
+
+        guard case .available(let upperPrefixUpdate) = try UpdateChecker.result(
+            currentVersion: "0.4.21",
+            release: release("v0.4.22", digest: "SHA256:\(upperHex)")
+        ) else {
+            return XCTFail("A release with an uppercase SHA256 prefix should be accepted")
+        }
+        XCTAssertEqual(upperPrefixUpdate.sha256, upperHex.lowercased())
+
+        XCTAssertThrowsError(try UpdateChecker.result(
+            currentVersion: "0.4.21",
+            release: release("v0.4.22", digest: "sha256:" + String(repeating: "G", count: 64))
+        ))
+    }
+
     func testAtomicReplacementCanRestorePreviousBundle() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)

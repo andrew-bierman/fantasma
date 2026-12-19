@@ -10,6 +10,7 @@ enum UpdateInstaller {
 
     @MainActor
     static func install(_ release: UpdateRelease, replacing app: URL) async throws {
+        try validateBundleDirectory(app)
         let staged = try await Task.detached(priority: .userInitiated) {
             try await stage(release, beside: app)
         }.value
@@ -19,6 +20,8 @@ enum UpdateInstaller {
             if !retainBackup { try? FileManager.default.removeItem(at: folder) }
         }
 
+        try validateBundleDirectory(app)
+        try validateBundleDirectory(staged)
         try swap(app, staged)
         do {
             let configuration = NSWorkspace.OpenConfiguration()
@@ -55,13 +58,16 @@ enum UpdateInstaller {
             try run("/usr/bin/ditto", ["-x", "-k", download.path, folder.path], failure: "The update ZIP couldn’t be opened.")
 
             let candidate = candidateURL(in: folder, version: release.version)
+            try validateBundleDirectory(candidate.deletingLastPathComponent())
+            try validateBundleDirectory(candidate)
             guard bundleVersion(at: candidate) == release.version.description else {
                 throw Failure("The downloaded app has an unexpected version.")
             }
             let requirement = #"=anchor apple generic and identifier "com.andrewbierman.fantasma" and certificate leaf[subject.OU] = "666HGMV2LU" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
             try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, candidate.path],
                     failure: "The download isn’t signed by Fantasma’s developer.")
-            try run("/usr/bin/syspolicy_check", ["distribution", candidate.path],
+            let verifier = distributionVerifierCommand(for: candidate.path)
+            try run(verifier.executable, verifier.arguments,
                     failure: "macOS couldn’t verify the download for distribution.")
             try run(candidate.appendingPathComponent("Contents/MacOS/Fantasma").path, ["+verify-bundle"],
                     failure: "The downloaded app couldn’t load its terminal resources.")
@@ -72,9 +78,42 @@ enum UpdateInstaller {
         }
     }
 
+    static func distributionVerifierCommand(
+        for candidatePath: String,
+        fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> (executable: String, arguments: [String]) {
+        if fileExists("/usr/bin/syspolicy_check") {
+            return ("/usr/bin/syspolicy_check", ["distribution", candidatePath])
+        }
+        return ("/usr/sbin/spctl", ["--assess", "--type", "execute", candidatePath])
+    }
+
+    static func validateBundleDirectory(_ url: URL) throws {
+        guard url.isFileURL else {
+            throw Failure("The app bundle isn’t a valid local directory.")
+        }
+        let target = URL(fileURLWithPath: url.path, isDirectory: false)
+        let values = try target.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+        guard values.isSymbolicLink == false, values.isDirectory == true else {
+            throw Failure("The app bundle must be a directory, not a symbolic link or file.")
+        }
+    }
+
     static func sha256Hex(of fileURL: URL) throws -> String {
-        SHA256.hash(data: try Data(contentsOf: fileURL, options: .mappedIfSafe))
-            .map { String(format: "%02x", $0) }.joined()
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        while true {
+            let readChunk = try autoreleasepool { () -> Bool in
+                guard let chunk = try handle.read(upToCount: 65_536), !chunk.isEmpty else {
+                    return false
+                }
+                hasher.update(data: chunk)
+                return true
+            }
+            if !readChunk { break }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     static func candidateURL(in folder: URL, version: FantasmaVersion) -> URL {

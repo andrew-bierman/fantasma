@@ -35,6 +35,20 @@ final class UpdateInstallerTests: XCTestCase {
         )
     }
 
+    func testSha256HexStreamsMultiChunkFileContents() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("multi-chunk.bin")
+        let payload = Data((0..<200_000).map { UInt8($0 & 0xff) })
+        try payload.write(to: file)
+
+        XCTAssertEqual(
+            try UpdateInstaller.sha256Hex(of: file),
+            "c7a7d73b68d21102bf7d6d9be27b4106497efc8119224bebfbd26b375541bde7"
+        )
+    }
+
     func testSha256HexThrowsWhenFileIsMissing() throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -113,6 +127,74 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertThrowsError(try UpdateInstaller.swap(existing, missing)) { error in
             XCTAssertTrue(error is POSIXError)
         }
+    }
+
+    func testDistributionVerifierUsesSyspolicyCheckWhenAvailable() {
+        let candidatePath = "/fantasma-stage/Fantasma-0.4.22/Fantasma.app"
+        let command = UpdateInstaller.distributionVerifierCommand(for: candidatePath) { path in
+            path == "/usr/bin/syspolicy_check"
+        }
+
+        XCTAssertEqual(command.executable, "/usr/bin/syspolicy_check")
+        XCTAssertEqual(command.arguments, ["distribution", candidatePath])
+    }
+
+    func testDistributionVerifierFallsBackToSpctlWhenSyspolicyCheckMissing() {
+        let candidatePath = "/fantasma-stage/Fantasma-0.4.22/Fantasma.app"
+        let command = UpdateInstaller.distributionVerifierCommand(for: candidatePath) { _ in
+            false
+        }
+
+        XCTAssertEqual(command.executable, "/usr/sbin/spctl")
+        XCTAssertEqual(command.arguments, ["--assess", "--type", "execute", candidatePath])
+    }
+
+    func testValidateBundleDirectoryAcceptsRealDirectory() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let app = dir.appendingPathComponent("Fantasma.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: false)
+
+        XCTAssertNoThrow(try UpdateInstaller.validateBundleDirectory(app))
+    }
+
+    func testValidateBundleDirectoryRejectsSymbolicLink() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let target = dir.appendingPathComponent("Real.app", isDirectory: true)
+        let link = dir.appendingPathComponent("Link.app")
+        let linkAsDirURL = dir.appendingPathComponent("Link.app", isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        XCTAssertThrowsError(try UpdateInstaller.validateBundleDirectory(link)) { error in
+            XCTAssertTrue(error is UpdateInstaller.Failure)
+        }
+        XCTAssertThrowsError(try UpdateInstaller.validateBundleDirectory(linkAsDirURL)) { error in
+            XCTAssertTrue(error is UpdateInstaller.Failure)
+        }
+    }
+
+    func testValidateBundleDirectoryRejectsRegularFile() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("Fantasma.app")
+        try Data("not a bundle".utf8).write(to: file)
+
+        XCTAssertThrowsError(try UpdateInstaller.validateBundleDirectory(file)) { error in
+            XCTAssertTrue(error is UpdateInstaller.Failure)
+        }
+    }
+
+    func testValidateBundleDirectoryThrowsWhenMissing() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let missing = dir.appendingPathComponent("Missing.app", isDirectory: true)
+        XCTAssertThrowsError(try UpdateInstaller.validateBundleDirectory(missing))
     }
 
     private func makeTempDirectory() throws -> URL {
