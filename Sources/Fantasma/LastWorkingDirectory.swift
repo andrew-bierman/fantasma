@@ -30,18 +30,35 @@ struct LastWorkingDirectory {
     /// A surface emitted OSC 7. Only real filesystem paths are kept: the
     /// shell integration reports a decoded path, but anything else (a raw
     /// file:// URL, an empty string, embedded NUL bytes, or root-equivalent
-    /// paths like `/`, `//`, `/.`, `/..`) is unusable for spawning and would
-    /// poison every later summon, so it is dropped here.
+    /// paths like `/`, `//`, `/.`, `/..`, `/a/..`) is unusable for spawning and
+    /// would poison every later summon, so it is dropped here.
     mutating func record(_ surface: ObjectIdentifier, directory: String) {
         guard directory.hasPrefix("/"),
               !directory.contains("\0"),
-              (directory as NSString).standardizingPath != "/" else {
+              !Self.resolvesToRoot(directory) else {
             return
         }
         directories[surface] = directory
         if active == surface {
             lastKnown = directory
         }
+    }
+
+    private static func resolvesToRoot(_ path: String) -> Bool {
+        var components: [Substring] = []
+        for component in path.split(separator: "/") {
+            if component == "." {
+                continue
+            }
+            if component == ".." {
+                if !components.isEmpty {
+                    components.removeLast()
+                }
+                continue
+            }
+            components.append(component)
+        }
+        return components.isEmpty
     }
 
     /// Marks a surface active (its window became key, or the float was
