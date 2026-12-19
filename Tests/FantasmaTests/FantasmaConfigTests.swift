@@ -552,6 +552,92 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(result.config.themeDark)
     }
 
+    func testGhosttyCommandStripsDirectAndShellPrefixes() {
+        let direct = writeTemp("command = direct:/usr/bin/env fish\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: direct).command,
+            "/usr/bin/env fish"
+        )
+
+        let shell = writeTemp("command = shell: tmux new -A\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: shell).command,
+            "tmux new -A"
+        )
+
+        let emptyPrefix = writeTemp("command = direct:   \n")
+        XCTAssertNil(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: emptyPrefix).command)
+    }
+
+    func testGhosttyThemePairImportAndFantasmaOverrides() {
+        let lightDark = writeTemp("theme = light:Solarized Light,dark:Solarized Dark\n")
+        let fromLightDark = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: lightDark)
+        XCTAssertEqual(fromLightDark.themeLight, "Solarized Light")
+        XCTAssertEqual(fromLightDark.themeDark, "Solarized Dark")
+
+        let darkLight = writeTemp("theme = dark:Catppuccin Mocha,light:Catppuccin Latte\n")
+        let fromDarkLight = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: darkLight)
+        XCTAssertEqual(fromDarkLight.themeLight, "Catppuccin Latte")
+        XCTAssertEqual(fromDarkLight.themeDark, "Catppuccin Mocha")
+
+        // Base `theme` in fantasma.conf overrides the Ghostty light/dark pair cleanly.
+        let fantasmaThemeOnly = writeTemp("theme = Nord\n")
+        let overriddenBase = FantasmaConfigLoader.load(path: fantasmaThemeOnly, ghosttyPath: lightDark)
+        XCTAssertEqual(overriddenBase.theme, "Nord")
+        XCTAssertNil(overriddenBase.themeLight)
+        XCTAssertNil(overriddenBase.themeDark)
+
+        // Side-specific override keeps the opposite Ghostty side intact.
+        let fantasmaDarkOnly = writeTemp("theme_dark = Dracula\n")
+        let overriddenDark = FantasmaConfigLoader.load(path: fantasmaDarkOnly, ghosttyPath: lightDark)
+        XCTAssertEqual(overriddenDark.themeLight, "Solarized Light")
+        XCTAssertEqual(overriddenDark.themeDark, "Dracula")
+
+        // Explicit empty side clears just that Ghostty-inherited side.
+        let fantasmaClearLight = writeTemp("theme_light =\n")
+        let clearedLight = FantasmaConfigLoader.load(path: fantasmaClearLight, ghosttyPath: lightDark)
+        XCTAssertNil(clearedLight.themeLight)
+        XCTAssertEqual(clearedLight.themeDark, "Solarized Dark")
+    }
+
+    func testGhosttyPaddingCommaSyntaxAndFallbackToY() {
+        let commaX = writeTemp("""
+        window-padding-x = 10,12
+        window-padding-y = 4
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: commaX).padding,
+            10
+        )
+
+        let invalidXFallbackToY = writeTemp("""
+        window-padding-x = bogus
+        window-padding-y = 6,8
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: invalidXFallbackToY).padding,
+            6
+        )
+
+        let negativeXFallbackToY = writeTemp("""
+        window-padding-x = -4
+        window-padding-y = 12
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: negativeXFallbackToY).padding,
+            12
+        )
+
+        let partialCommaX = writeTemp("""
+        window-padding-x = -1,14
+        window-padding-y = 4
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: partialCommaX).padding,
+            14
+        )
+    }
+
     @MainActor
     func testSurfaceCommandWrapsCustomCommandInLoginShell() {
         XCTAssertEqual(
