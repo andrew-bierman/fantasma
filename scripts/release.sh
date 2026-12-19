@@ -10,14 +10,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
 DRY_RUN="${DRY_RUN:-0}"
+ALLOW_UNSIGNED=0
+CODESIGN_REQUIREMENT='=anchor apple generic and identifier "com.andrewbierman.fantasma" and certificate leaf[subject.OU] = "666HGMV2LU" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists'
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY_RUN=1 ;;
+    --allow-unsigned) ALLOW_UNSIGNED=1 ;;
     -h|--help)
-      echo "Usage: $0 [--dry-run]"
-      echo "  --dry-run   Run preflight, tests, build, and zip+.sha256 packaging without"
-      echo "              tagging, pushing, creating a GitHub release, or updating"
-      echo "              FANTASMA_TAP_DIR (also honors DRY_RUN=1)."
+      echo "Usage: $0 [--dry-run] [--allow-unsigned]"
+      echo "  --dry-run         Run preflight, tests, build, and zip+.sha256 packaging without"
+      echo "                    tagging, pushing, creating a GitHub release, or updating"
+      echo "                    FANTASMA_TAP_DIR (also honors DRY_RUN=1)."
+      echo "  --allow-unsigned  Allow publishing a live release without FANTASMA_NOTARIZE=1."
       exit 0
       ;;
     *)
@@ -26,6 +30,11 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+if [ "$DRY_RUN" != "1" ] && [ "${FANTASMA_NOTARIZE:-0}" != "1" ] && [ "$ALLOW_UNSIGNED" != "1" ]; then
+  echo "release FAILED: live releases require FANTASMA_NOTARIZE=1 (or pass --allow-unsigned explicitly)" >&2
+  exit 1
+fi
 
 "$ROOT/scripts/release-check.sh"
 
@@ -59,6 +68,25 @@ ditto -c -k --keepParent "$STAGE/Fantasma-$VERSION" "$ZIP_PATH"
 SHA256="$(shasum -a 256 "$ZIP_PATH" | awk '{ print $1 }')"
 printf '%s  %s\n' "$SHA256" "$(basename "$ZIP_PATH")" > "$SHA256_PATH"
 
+VERIFY_DIR="$STAGE/verify"
+mkdir -p "$VERIFY_DIR"
+ditto -x -k "$ZIP_PATH" "$VERIFY_DIR"
+VERIFIED_APP="$VERIFY_DIR/Fantasma-$VERSION/Fantasma.app"
+if [ "${FANTASMA_NOTARIZE:-0}" = "1" ]; then
+  codesign --verify --deep --strict -R "$CODESIGN_REQUIREMENT" "$VERIFIED_APP"
+  if command -v syspolicy_check >/dev/null 2>&1; then
+    syspolicy_check distribution "$VERIFIED_APP"
+  elif [ -x /usr/bin/syspolicy_check ]; then
+    /usr/bin/syspolicy_check distribution "$VERIFIED_APP"
+  else
+    spctl --assess --type execute "$VERIFIED_APP"
+  fi
+  xcrun stapler validate "$VERIFIED_APP"
+else
+  codesign --verify --deep --strict "$VERIFIED_APP"
+fi
+"$VERIFIED_APP/Contents/MacOS/Fantasma" +verify-bundle
+
 if [ "$DRY_RUN" = "1" ]; then
   echo "[dry-run] Packaged $ZIP_PATH (sha256: $SHA256, wrote $SHA256_PATH)"
   if [ -n "$TAP_DIR" ]; then
@@ -90,8 +118,8 @@ from pathlib import Path
 cask_path = Path(sys.argv[1])
 version, sha256 = sys.argv[2], sys.argv[3]
 text = cask_path.read_text(encoding="utf-8")
-updated, n_ver = re.subn(r'version "[^"]*"', f'version "{version}"', text, count=1)
-updated, n_sha = re.subn(r'sha256 "[^"]*"', f'sha256 "{sha256}"', updated, count=1)
+updated, n_ver = re.subn(r'(?m)^(\s*version\s+)"[^"]*"', rf'\g<1>"{version}"', text, count=1)
+updated, n_sha = re.subn(r'(?m)^(\s*sha256\s+)"[^"]*"', rf'\g<1>"{sha256}"', updated, count=1)
 if n_ver != 1 or n_sha != 1:
     raise SystemExit(f"Failed to update version/sha256 in {cask_path}")
 cask_path.write_text(updated, encoding="utf-8")
