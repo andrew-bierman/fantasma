@@ -1,4 +1,6 @@
 import AppKit
+import CoreFoundation
+import Foundation
 import GhosttyTerminal
 import GhosttyTheme
 
@@ -13,6 +15,7 @@ enum FantasmaCLI {
         case unknownOption(String)
         case missingValue(String)
         case invalidInteger(flag: String, value: String)
+        case nonPositiveValue(flag: String, value: String)
 
         var message: String {
             switch self {
@@ -22,8 +25,15 @@ enum FantasmaCLI {
                 return "Missing value for \(flag)."
             case .invalidInteger(let flag, let value):
                 return "Invalid integer for \(flag): \(value)"
+            case .nonPositiveValue(let flag, let value):
+                return "Value for \(flag) must be positive: \(value)"
             }
         }
+    }
+
+    struct GUILaunchOptions: Equatable {
+        var command: String?
+        var pinned: Bool
     }
 
     static let actions = [
@@ -40,6 +50,7 @@ enum FantasmaCLI {
     private static let helpFlags: Set<String> = ["+help", "--help", "-h"]
     private static let versionFlags: Set<String> = ["+version", "--version", "-v"]
     private static let frameFlagKeys: Set<String> = ["width", "height", "x", "y"]
+    static let verifyBundleReexecEnvKey = "FANTASMA_VERIFY_BUNDLE_REEXEC"
 
     /// Returns true when a top-level help flag appears before `-e`/`--command`.
     /// Flags after `-e`/`--command` belong to the command or are validated as
@@ -75,7 +86,7 @@ enum FantasmaCLI {
                 }
                 continue
             }
-            if arg == "--new-window" || arg == "+new-window" {
+            if !hasNewWindow, arg == "--new-window" || arg == "+new-window" {
                 hasNewWindow = true
                 index += 1
                 continue
@@ -89,19 +100,58 @@ enum FantasmaCLI {
         return normalized
     }
 
-    static func parseCommandFlag(_ arguments: [String]) -> String? {
-        for index in arguments.indices {
+    private static func isBlankCommand(_ value: String) -> Bool {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func parseGUILaunchOptions(_ arguments: [String]) -> GUILaunchOptions {
+        var command: String?
+        var pinned = false
+        var index = 0
+        while index < arguments.count {
             let arg = arguments[index]
-            if (arg == "--command" || arg == "-e"), index + 1 < arguments.count {
-                let value = arguments[index + 1]
-                return value.isEmpty ? nil : value
+            if arg == "--pin" {
+                pinned = true
+                index += 1
+                continue
+            }
+            if arg == "--command" || arg == "-e" {
+                if index + 1 < arguments.count {
+                    let value = arguments[index + 1]
+                    command = isBlankCommand(value) ? nil : value
+                    index += 2
+                } else {
+                    index += 1
+                }
+                continue
             }
             if arg.hasPrefix("--command=") {
                 let value = String(arg.dropFirst("--command=".count))
-                return value.isEmpty ? nil : value
+                command = isBlankCommand(value) ? nil : value
+                index += 1
+                continue
             }
+            if (arg.hasPrefix("-NS") && arg.count > 3) || (arg.hasPrefix("-Apple") && arg.count > 6) {
+                if index + 1 < arguments.count,
+                   !arguments[index + 1].hasPrefix("-"),
+                   !arguments[index + 1].hasPrefix("+") {
+                    index += 2
+                } else {
+                    index += 1
+                }
+                continue
+            }
+            index += 1
         }
-        return nil
+        return GUILaunchOptions(command: command, pinned: pinned)
+    }
+
+    static func parseCommandFlag(_ arguments: [String]) -> String? {
+        parseGUILaunchOptions(arguments).command
+    }
+
+    static func parsePinFlag(_ arguments: [String]) -> Bool {
+        parseGUILaunchOptions(arguments).pinned
     }
 
     static func parseFrameFlags(_ arguments: [String]) -> Result<FloatFrameState, ParseError> {
@@ -140,8 +190,16 @@ enum FantasmaCLI {
                 return .failure(.invalidInteger(flag: "--\(key)", value: rawValue))
             }
             switch key {
-            case "width": frame.width = intValue
-            case "height": frame.height = intValue
+            case "width":
+                guard intValue > 0 else {
+                    return .failure(.nonPositiveValue(flag: "--\(key)", value: rawValue))
+                }
+                frame.width = intValue
+            case "height":
+                guard intValue > 0 else {
+                    return .failure(.nonPositiveValue(flag: "--\(key)", value: rawValue))
+                }
+                frame.height = intValue
             case "x": frame.x = intValue
             case "y": frame.y = intValue
             default: break
@@ -162,22 +220,30 @@ enum FantasmaCLI {
     static func parseOneShotFrame(from userInfo: [AnyHashable: Any]?) -> FloatFrameState? {
         guard let userInfo else { return nil }
         func intValue(for key: String) -> Int? {
-            if let string = userInfo[key] as? String {
+            guard let raw = userInfo[key] else { return nil }
+            if let string = raw as? String {
                 return Int(string)
             }
-            if let int = userInfo[key] as? Int {
-                return int
+            if raw is Bool {
+                return nil
             }
-            if let number = userInfo[key] as? NSNumber {
-                return number.intValue
+            if let number = raw as? NSNumber {
+                if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                    return nil
+                }
+                let doubleValue = number.doubleValue
+                guard doubleValue.isFinite, doubleValue == floor(doubleValue) else {
+                    return nil
+                }
+                return Int(exactly: number)
             }
             return nil
         }
         let frame = FloatFrameState(
             x: intValue(for: "x"),
             y: intValue(for: "y"),
-            width: intValue(for: "width"),
-            height: intValue(for: "height")
+            width: intValue(for: "width").flatMap { $0 > 0 ? $0 : nil },
+            height: intValue(for: "height").flatMap { $0 > 0 ? $0 : nil }
         )
         if frame.x == nil, frame.y == nil, frame.width == nil, frame.height == nil {
             return nil
@@ -209,13 +275,17 @@ enum FantasmaCLI {
         executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "",
         bundleURL: URL = Bundle.main.bundleURL
     ) -> String {
-        if let appBundleURL = resolveAppBundleURL(executablePath: executablePath, bundleURL: bundleURL),
-           let bundle = Bundle(url: appBundleURL),
-           let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-           !version.isEmpty {
-            return version
+        if let appBundleURL = resolveAppBundleURL(executablePath: executablePath, bundleURL: bundleURL) {
+            if let bundle = Bundle(url: appBundleURL),
+               let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               !version.isEmpty {
+                return version
+            }
+            return "dev"
         }
-        if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+        if bundleURL.pathExtension == "app",
+           let bundle = Bundle(url: bundleURL),
+           let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
            !version.isEmpty {
             return version
         }
@@ -363,6 +433,7 @@ enum FantasmaCLI {
     static func verifyBundle(
         executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "",
         bundleURL: URL = Bundle.main.bundleURL,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
         initializeTerminal: (() -> Void)? = nil,
         resourceDirectories: (() -> [URL?])? = nil,
         stdout: (String) -> Void = { print($0) },
@@ -376,15 +447,20 @@ enum FantasmaCLI {
         // When invoked via a symlink outside the .app (e.g. /opt/homebrew/bin/fantasma
         // or ~/.local/bin/fantasma), Bundle.main resolves to the symlink's directory,
         // so SwiftPM's Bundle.module cannot locate Contents/Resources/*.bundle in-process.
-        // Re-execute the resolved bundle executable so Bundle.main matches Fantasma.app.
+        // Re-execute the resolved bundle executable at most once so Bundle.main matches Fantasma.app.
         if initializeTerminal == nil,
            resourceDirectories == nil,
            bundleURL.resolvingSymlinksInPath().pathExtension != "app",
            !executablePath.isEmpty {
             let resolvedExecutable = URL(fileURLWithPath: executablePath).resolvingSymlinksInPath()
             if resolvedExecutable.path != executablePath {
+                if environment[verifyBundleReexecEnvKey] == "1" {
+                    stderr("Bundle verification re-execution already attempted for \(resolvedExecutable.path).")
+                    return 1
+                }
                 return runResolvedBundleCheck(
                     executableURL: resolvedExecutable,
+                    environment: environment,
                     stdout: stdout,
                     stderr: stderr
                 )
@@ -413,9 +489,22 @@ enum FantasmaCLI {
             }
         }
 
+        guard !directories.isEmpty else {
+            stderr("Ghostty resources must resolve inside the app bundle.")
+            return 1
+        }
+
         let resourcePath = resources.resolvingSymlinksInPath().path + "/"
         for directory in directories {
-            guard let directory, directory.resolvingSymlinksInPath().path.hasPrefix(resourcePath) else {
+            guard let directory else {
+                stderr("Ghostty resources must resolve inside the app bundle.")
+                return 1
+            }
+            let resolvedPath = directory.resolvingSymlinksInPath().path
+            var isDirectory: ObjCBool = false
+            guard resolvedPath.hasPrefix(resourcePath),
+                  FileManager.default.fileExists(atPath: resolvedPath, isDirectory: &isDirectory),
+                  isDirectory.boolValue else {
                 stderr("Ghostty resources must resolve inside the app bundle.")
                 return 1
             }
@@ -424,14 +513,41 @@ enum FantasmaCLI {
         return 0
     }
 
+    private final class PipeReader: @unchecked Sendable {
+        private let handle: FileHandle
+        private let lock = NSLock()
+        private var data = Data()
+
+        init(handle: FileHandle) {
+            self.handle = handle
+        }
+
+        func readToEnd() {
+            let collected = (try? handle.readToEnd()) ?? Data()
+            lock.lock()
+            data = collected
+            lock.unlock()
+        }
+
+        var result: Data {
+            lock.lock()
+            defer { lock.unlock() }
+            return data
+        }
+    }
+
     private static func runResolvedBundleCheck(
         executableURL: URL,
+        environment: [String: String],
         stdout: (String) -> Void,
         stderr: (String) -> Void
     ) -> Int32 {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["+verify-bundle"]
+        var childEnvironment = environment
+        childEnvironment[verifyBundleReexecEnvKey] = "1"
+        process.environment = childEnvironment
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
@@ -442,14 +558,28 @@ enum FantasmaCLI {
             stderr("Failed to execute \(executableURL.path): \(error.localizedDescription)")
             return 1
         }
-        let outData = (try? stdoutPipe.fileHandleForReading.readToEnd()) ?? Data()
-        let errData = (try? stderrPipe.fileHandleForReading.readToEnd()) ?? Data()
+
+        let stdoutReader = PipeReader(handle: stdoutPipe.fileHandleForReading)
+        let stderrReader = PipeReader(handle: stderrPipe.fileHandleForReading)
+        let group = DispatchGroup()
+        DispatchQueue.global().async(group: group) {
+            stdoutReader.readToEnd()
+        }
+        DispatchQueue.global().async(group: group) {
+            stderrReader.readToEnd()
+        }
+        group.wait()
         process.waitUntilExit()
-        if let outText = String(data: outData, encoding: .utf8), !outText.isEmpty {
+
+        let outData = stdoutReader.result
+        let errData = stderrReader.result
+        if !outData.isEmpty {
+            let outText = String(decoding: outData, as: UTF8.self)
             let trimmed = outText.hasSuffix("\n") ? String(outText.dropLast()) : outText
             stdout(trimmed)
         }
-        if let errText = String(data: errData, encoding: .utf8), !errText.isEmpty {
+        if !errData.isEmpty {
+            let errText = String(decoding: errData, as: UTF8.self)
             let trimmed = errText.hasSuffix("\n") ? String(errText.dropLast()) : errText
             stderr(trimmed)
         }
@@ -462,7 +592,7 @@ enum FantasmaCLI {
         while index < arguments.count {
             let arg = arguments[index]
             if arg == "-e" || arg == "--command" {
-                guard index + 1 < arguments.count, !arguments[index + 1].isEmpty else {
+                guard index + 1 < arguments.count, !isBlankCommand(arguments[index + 1]) else {
                     return .failure(.missingValue(arg))
                 }
                 command = arguments[index + 1]
@@ -471,7 +601,7 @@ enum FantasmaCLI {
             }
             if arg.hasPrefix("--command=") {
                 let value = String(arg.dropFirst("--command=".count))
-                guard !value.isEmpty else {
+                guard !isBlankCommand(value) else {
                     return .failure(.missingValue("--command"))
                 }
                 command = value
@@ -492,7 +622,7 @@ enum FantasmaCLI {
                 continue
             }
             if arg == "-e" || arg == "--command" {
-                guard index + 1 < arguments.count, !arguments[index + 1].isEmpty else {
+                guard index + 1 < arguments.count, !isBlankCommand(arguments[index + 1]) else {
                     return .missingValue(arg)
                 }
                 index += 2
@@ -500,7 +630,7 @@ enum FantasmaCLI {
             }
             if arg.hasPrefix("--command=") {
                 let value = String(arg.dropFirst("--command=".count))
-                guard !value.isEmpty else {
+                guard !isBlankCommand(value) else {
                     return .missingValue("--command")
                 }
                 index += 1
