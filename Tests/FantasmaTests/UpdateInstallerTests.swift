@@ -303,19 +303,135 @@ final class UpdateInstallerTests: XCTestCase {
 
         let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
         let zipURL = dir.appendingPathComponent("valid.zip")
+        let dittoTimestampExtra = makeExtraField(headerID: 0x5855, payload: Data(repeating: 0, count: 8))
         let zipData = buildZip(entries: [
-            TestZipEntry(name: "Fantasma-0.4.28/", externalAttrs: UInt32(0o040755) << 16),
-            TestZipEntry(name: "Fantasma-0.4.28/Fantasma.app/", externalAttrs: UInt32(0o040755) << 16),
-            TestZipEntry(name: "Fantasma-0.4.28/Fantasma.app/Contents/Info.plist", content: Data("plist".utf8)),
+            TestZipEntry(name: "Fantasma-0.4.28/", externalAttrs: UInt32(0o040755) << 16, extraField: dittoTimestampExtra),
+            TestZipEntry(name: "Fantasma-0.4.28/Fantasma.app/", externalAttrs: UInt32(0o040755) << 16, extraField: dittoTimestampExtra),
+            TestZipEntry(name: "Fantasma-0.4.28/Fantasma.app/Contents/Info.plist", content: Data("plist".utf8), extraField: dittoTimestampExtra),
             TestZipEntry(
                 name: "Fantasma-0.4.28/Fantasma.app/Contents/MacOS/Fantasma",
                 content: Data("binary".utf8),
-                externalAttrs: UInt32(0o100755) << 16
+                externalAttrs: UInt32(0o100755) << 16,
+                extraField: dittoTimestampExtra
+            ),
+            TestZipEntry(name: "__MACOSX/", externalAttrs: UInt32(0o040755) << 16),
+            TestZipEntry(name: "__MACOSX/Fantasma-0.4.28/", externalAttrs: UInt32(0o040755) << 16),
+            TestZipEntry(
+                name: "__MACOSX/Fantasma-0.4.28/._Fantasma.app",
+                content: Data("appledouble".utf8),
+                extraField: dittoTimestampExtra
             ),
         ])
         try zipData.write(to: zipURL)
 
         XCTAssertNoThrow(try UpdateInstaller.validateArchiveEntries(at: zipURL, version: version))
+    }
+
+    func testValidateArchiveEntriesRejectsUnexpectedMacOSMetadataPaths() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let invalidMetadataPaths = [
+            "__MACOSX/Other/._evil",
+            "__MACOSX/Fantasma-0.4.27/._Fantasma.app",
+            "__MACOSX/Fantasma-0.4.28/../evil",
+            "__MACOSX/._evil",
+        ]
+
+        for (index, badPath) in invalidMetadataPaths.enumerated() {
+            let zipURL = dir.appendingPathComponent("bad-macosx-\(index).zip")
+            try buildZip(entries: [TestZipEntry(name: badPath)]).write(to: zipURL)
+            XCTAssertThrowsError(
+                try UpdateInstaller.validateArchiveEntries(at: zipURL, version: version),
+                "Should reject metadata path \(badPath)"
+            ) { error in
+                XCTAssertTrue(error is UpdateInstaller.Failure)
+            }
+        }
+    }
+
+    func testValidateArchiveEntriesRejectsDisallowedAndMalformedExtraFields() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let invalidExtraFields: [(String, Data)] = [
+            ("unicode-path-0x7075", makeExtraField(headerID: 0x7075, payload: Data("override".utf8))),
+            ("zip64-0x0001", makeExtraField(headerID: 0x0001, payload: Data(repeating: 0, count: 8))),
+            ("asi-unix-0x756e", makeExtraField(headerID: 0x756e, payload: Data(repeating: 0, count: 14))),
+            ("truncated-tlv", Data([0x55, 0x58])),
+            ("overflow-tlv", Data([0x55, 0x58, 0x10, 0x00, 0x01, 0x02])),
+        ]
+
+        for (label, extraField) in invalidExtraFields {
+            let zipURL = dir.appendingPathComponent("bad-extra-\(label).zip")
+            try buildZip(entries: [
+                TestZipEntry(
+                    name: "Fantasma-0.4.28/Fantasma.app/Contents/Info.plist",
+                    content: Data("plist".utf8),
+                    extraField: extraField
+                ),
+            ]).write(to: zipURL)
+
+            XCTAssertThrowsError(
+                try UpdateInstaller.validateArchiveEntries(at: zipURL, version: version),
+                "Should reject extra field \(label)"
+            ) { error in
+                XCTAssertTrue(error is UpdateInstaller.Failure)
+            }
+        }
+    }
+
+    func testValidateArchiveEntriesRejectsGapBetweenCentralDirectoryAndEOCD() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let zipURL = dir.appendingPathComponent("cd-gap.zip")
+        try buildZip(
+            entries: [
+                TestZipEntry(
+                    name: "Fantasma-0.4.28/Fantasma.app/Contents/Info.plist",
+                    content: Data("plist".utf8)
+                ),
+            ],
+            gapBeforeEOCD: 20
+        ).write(to: zipURL)
+
+        XCTAssertThrowsError(try UpdateInstaller.validateArchiveEntries(at: zipURL, version: version)) { error in
+            XCTAssertTrue(error is UpdateInstaller.Failure)
+        }
+    }
+
+    func testValidateArchiveEntriesRejectsSpecialPosixFileTypes() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let disallowedModes: [UInt32] = [
+            0o010644, // FIFO
+            0o020600, // Character device
+            0o140755, // Socket
+        ]
+
+        for (index, mode) in disallowedModes.enumerated() {
+            let zipURL = dir.appendingPathComponent("special-\(index).zip")
+            try buildZip(entries: [
+                TestZipEntry(
+                    name: "Fantasma-0.4.28/Fantasma.app/Contents/special",
+                    versionMadeBy: (3 << 8) | 20,
+                    externalAttrs: mode << 16
+                ),
+            ]).write(to: zipURL)
+
+            XCTAssertThrowsError(
+                try UpdateInstaller.validateArchiveEntries(at: zipURL, version: version),
+                "Should reject POSIX mode \(String(mode, radix: 8))"
+            ) { error in
+                XCTAssertTrue(error is UpdateInstaller.Failure)
+            }
+        }
     }
 
     func testValidateArchiveEntriesRejectsPathTraversalAndBadPaths() throws {
@@ -675,13 +791,15 @@ final class UpdateInstallerTests: XCTestCase {
         var versionMadeBy: UInt16 = (3 << 8) | 20
         var generalPurposeFlag: UInt16 = 0
         var externalAttrs: UInt32 = UInt32(0o100644) << 16
+        var extraField: Data = Data()
     }
 
     private func buildZip(
         entries: [TestZipEntry],
         totalEntriesOverride: UInt16? = nil,
         centralDirSizeOverride: UInt32? = nil,
-        centralDirOffsetOverride: UInt32? = nil
+        centralDirOffsetOverride: UInt32? = nil,
+        gapBeforeEOCD: Int = 0
     ) -> Data {
         var archive = Data()
         var centralDirectory = Data()
@@ -717,17 +835,21 @@ final class UpdateInstallerTests: XCTestCase {
             appendUInt32LE(compressedSize, to: &centralDirectory)
             appendUInt32LE(uncompressedSize, to: &centralDirectory)
             appendUInt16LE(UInt16(rawName.count), to: &centralDirectory)
-            appendUInt16LE(0, to: &centralDirectory)
+            appendUInt16LE(UInt16(entry.extraField.count), to: &centralDirectory)
             appendUInt16LE(0, to: &centralDirectory)
             appendUInt16LE(0, to: &centralDirectory)
             appendUInt16LE(0, to: &centralDirectory)
             appendUInt32LE(entry.externalAttrs, to: &centralDirectory)
             appendUInt32LE(localHeaderOffset, to: &centralDirectory)
             centralDirectory.append(rawName)
+            centralDirectory.append(entry.extraField)
         }
 
         let cdOffset = UInt32(archive.count)
         archive.append(centralDirectory)
+        if gapBeforeEOCD > 0 {
+            archive.append(Data(repeating: 0, count: gapBeforeEOCD))
+        }
 
         let entryCount = totalEntriesOverride ?? UInt16(entries.count)
         appendUInt32LE(0x0605_4b50, to: &archive)
@@ -740,6 +862,14 @@ final class UpdateInstallerTests: XCTestCase {
         appendUInt16LE(0, to: &archive)
 
         return archive
+    }
+
+    private func makeExtraField(headerID: UInt16, payload: Data = Data()) -> Data {
+        var field = Data()
+        appendUInt16LE(headerID, to: &field)
+        appendUInt16LE(UInt16(payload.count), to: &field)
+        field.append(payload)
+        return field
     }
 
     private func appendUInt16LE(_ value: UInt16, to data: inout Data) {

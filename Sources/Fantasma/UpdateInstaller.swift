@@ -233,12 +233,13 @@ enum UpdateInstaller {
         let cdOffset = UInt64(centralDirOffset)
         let cdSize = UInt64(centralDirSize)
         let (cdEnd, cdOverflow) = cdOffset.addingReportingOverflow(cdSize)
-        guard !cdOverflow, cdSize > 0, cdSize <= maxCentralDirectoryBytes, cdEnd <= eocdFileOffset else {
+        guard !cdOverflow, cdSize > 0, cdSize <= maxCentralDirectoryBytes, cdEnd == eocdFileOffset else {
             throw Failure("The update archive directory is corrupted.")
         }
 
         let cdData = try readExact(from: handle, offset: cdOffset, count: Int(cdSize))
         let expectedPrefix = "Fantasma-\(version)/"
+        let macOSMetadataPrefix = "__MACOSX/\(expectedPrefix)"
         var totalUncompressed: UInt64 = 0
         var cursor = 0
 
@@ -280,9 +281,28 @@ enum UpdateInstaller {
 
             let nameStart = cursor + 46
             let nameEnd = nameStart + fileNameLength
-            let entryEnd = nameEnd + extraFieldLength + commentLength
+            let extraStart = nameEnd
+            let extraEnd = extraStart + extraFieldLength
+            let entryEnd = extraEnd + commentLength
             guard entryEnd <= cdData.count else {
                 throw Failure("The update archive entry metadata is truncated.")
+            }
+
+            var extraCursor = extraStart
+            while extraCursor < extraEnd {
+                guard extraCursor + 4 <= extraEnd else {
+                    throw Failure("The update archive entry extra field is truncated.")
+                }
+                let headerID = readUInt16LE(cdData, at: extraCursor)
+                let dataSize = Int(readUInt16LE(cdData, at: extraCursor + 2))
+                let nextExtra = extraCursor + 4 + dataSize
+                guard nextExtra <= extraEnd else {
+                    throw Failure("The update archive entry extra field is malformed.")
+                }
+                if headerID == 0x0001 || headerID == 0x7075 || headerID == 0x756e {
+                    throw Failure("The update archive contains an unsupported extra field.")
+                }
+                extraCursor = nextExtra
             }
 
             let nameSlice = cdData[(cdData.startIndex + nameStart)..<(cdData.startIndex + nameEnd)]
@@ -294,18 +314,23 @@ enum UpdateInstaller {
             }
 
             let components = name.split(separator: "/", omittingEmptySubsequences: false)
+            let hasAllowedPrefix = name == expectedPrefix
+                || name.hasPrefix(expectedPrefix)
+                || name == "__MACOSX/"
+                || name == macOSMetadataPrefix
+                || name.hasPrefix(macOSMetadataPrefix)
             guard !name.contains("\\"),
                   !name.hasPrefix("/"),
                   !components.contains(".."),
-                  name == expectedPrefix || name.hasPrefix(expectedPrefix) else {
+                  hasAllowedPrefix else {
                 throw Failure("The update archive contains an unexpected path: \(name)")
             }
 
             let hostOS = versionMadeBy >> 8
             if hostOS == 3 || hostOS == 19 {
                 let fileType = (externalAttrs >> 16) & 0o170000
-                if fileType == 0o120000 {
-                    throw Failure("The update archive contains an unsupported symbolic link.")
+                guard fileType == 0 || fileType == 0o100000 || fileType == 0o040000 else {
+                    throw Failure("The update archive contains an unsupported special file.")
                 }
             }
 
