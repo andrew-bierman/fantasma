@@ -149,12 +149,13 @@ enum FantasmaConfigLoader {
         homeDirectory: String = NSHomeDirectory()
     ) throws -> URL {
         let resolved = resolvePath(path, homeDirectory: homeDirectory)
-        if !FileManager.default.fileExists(atPath: resolved) {
+        let targetURL = try resolveSymlinkTarget(atPath: resolved)
+        if !FileManager.default.fileExists(atPath: targetURL.path) {
             try FileManager.default.createDirectory(
-                atPath: (resolved as NSString).deletingLastPathComponent,
+                at: targetURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try defaultTemplateText().write(toFile: resolved, atomically: true, encoding: .utf8)
+            try defaultTemplateText().write(to: targetURL, atomically: true, encoding: .utf8)
         }
         return URL(fileURLWithPath: resolved)
     }
@@ -173,12 +174,12 @@ enum FantasmaConfigLoader {
         homeDirectory: String = NSHomeDirectory()
     ) throws {
         guard !changes.isEmpty else { return }
-        let url = URL(fileURLWithPath: resolvePath(path, homeDirectory: homeDirectory))
-            .resolvingSymlinksInPath()
+        let url = try resolveSymlinkTarget(atPath: resolvePath(path, homeDirectory: homeDirectory))
         let text: String
         do {
             text = try String(contentsOf: url, encoding: .utf8)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        } catch let error as CocoaError
+            where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             text = ""
         }
         let (body, hasBOM) = strippingUTF8BOM(text)
@@ -278,6 +279,55 @@ enum FantasmaConfigLoader {
         )
     }
 
+    private static let maxSymlinkHops = 40
+
+    /// Follows symbolic links up to `maxHops` times, resolving relative
+    /// destinations against each link's parent directory. Returns the final
+    /// target URL even when it does not yet exist (dangling symlink), and
+    /// throws `ELOOP` on cyclic links.
+    private static func resolveSymlinkTarget(
+        atPath path: String,
+        maxHops: Int = maxSymlinkHops
+    ) throws -> URL {
+        let fm = FileManager.default
+        var current = URL(fileURLWithPath: path).standardizedFileURL.path
+        var hops = 0
+        while true {
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try fm.attributesOfItem(atPath: current)
+            } catch let error as CocoaError
+                where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return URL(fileURLWithPath: current)
+            } catch let error as NSError
+                where error.domain == NSPOSIXErrorDomain
+                    && error.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+                return URL(fileURLWithPath: current)
+            }
+            guard (attributes[.type] as? FileAttributeType) == .typeSymbolicLink else {
+                return URL(fileURLWithPath: current)
+            }
+            guard hops < maxHops else {
+                throw NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(POSIXErrorCode.ELOOP.rawValue),
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "Too many levels of symbolic links at \(path)",
+                    ]
+                )
+            }
+            let destination = try fm.destinationOfSymbolicLink(atPath: current)
+            if destination.hasPrefix("/") {
+                current = URL(fileURLWithPath: destination).standardizedFileURL.path
+            } else {
+                let parentURL = URL(fileURLWithPath: current).deletingLastPathComponent()
+                current = URL(fileURLWithPath: destination, relativeTo: parentURL)
+                    .standardizedFileURL.path
+            }
+            hops += 1
+        }
+    }
+
     // MARK: - Layers
 
     /// Returns false only when the primary file exists but could not be
@@ -289,8 +339,17 @@ enum FantasmaConfigLoader {
         homeDirectory: String
     ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         let resolved = resolvePath(path ?? defaultPath, homeDirectory: homeDirectory)
-        guard FileManager.default.fileExists(atPath: resolved) else { return (true, [], false) }
-        guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else {
+        let text: String
+        do {
+            text = try String(contentsOfFile: resolved, encoding: .utf8)
+        } catch let error as CocoaError
+            where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return (true, [], false)
+        } catch let error as NSError
+            where error.domain == NSPOSIXErrorDomain
+                && error.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+            return (true, [], false)
+        } catch {
             return (
                 false,
                 [ConfigDiagnostic(

@@ -459,6 +459,48 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(result.diagnostics.first?.line)
     }
 
+    func testDanglingAndCyclicSymlinksAreHandledSafely() throws {
+        let fm = FileManager.default
+
+        // Dangling symlink: missing target loads defaults cleanly, and ensureDefaultFile
+        // creates the resolved target while preserving the symlink itself.
+        let danglingLink = scratch.appendingPathComponent("dangling-fantasma.conf")
+        let relativeTarget = "nested/sub/real-fantasma.conf"
+        try fm.createSymbolicLink(atPath: danglingLink.path, withDestinationPath: relativeTarget)
+
+        let missingResult = FantasmaConfigLoader.loadWithDiagnostics(
+            path: danglingLink.path,
+            ghosttyPath: missingPath()
+        )
+        XCTAssertTrue(missingResult.primaryReadable)
+        XCTAssertTrue(missingResult.diagnostics.isEmpty)
+        XCTAssertEqual(missingResult.config, FantasmaConfig())
+
+        _ = try FantasmaConfigLoader.ensureDefaultFile(path: danglingLink.path)
+        let attrs = try fm.attributesOfItem(atPath: danglingLink.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeSymbolicLink)
+        let resolvedTarget = scratch.appendingPathComponent(relativeTarget)
+        XCTAssertEqual(
+            try String(contentsOf: resolvedTarget, encoding: .utf8),
+            FantasmaConfigLoader.defaultTemplateText()
+        )
+
+        // Cyclic symlink (ELOOP): load reports unreadableFile, ensureDefaultFile throws.
+        let loopA = scratch.appendingPathComponent("loop-a.conf")
+        let loopB = scratch.appendingPathComponent("loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: "loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: "loop-a.conf")
+
+        let loopResult = FantasmaConfigLoader.loadWithDiagnostics(
+            path: loopA.path,
+            ghosttyPath: missingPath()
+        )
+        XCTAssertFalse(loopResult.primaryReadable)
+        XCTAssertEqual(loopResult.diagnostics.count, 1)
+        XCTAssertEqual(loopResult.diagnostics.first?.kind, .unreadableFile)
+        XCTAssertThrowsError(try FantasmaConfigLoader.ensureDefaultFile(path: loopA.path))
+    }
+
     func testCommandParsesFromFantasmaAndGhosttyConfigs() {
         let ghostty = writeTemp("command = /usr/bin/env bash\n")
         let fromGhostty = FantasmaConfigLoader.load(

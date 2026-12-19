@@ -22,12 +22,14 @@ func makeSettingsWindow(onSave: @escaping () -> Void) -> NSWindow {
 
 private struct SettingsForm: View {
     private let initial: SettingsValues
+    private let readable: Bool
     private let onSave: () -> Void
     @State private var values: SettingsValues
     @State private var error: String?
 
     init(config: FantasmaConfig, readable: Bool, onSave: @escaping () -> Void) {
         initial = SettingsValues(config)
+        self.readable = readable
         self.onSave = onSave
         // A new form is created on each reopen so it reads the current config.
         _values = State(initialValue: initial)
@@ -56,6 +58,7 @@ private struct SettingsForm: View {
                 }
             }
             .formStyle(.grouped)
+            .disabled(!readable)
 
             Divider()
             VStack(alignment: .leading, spacing: 8) {
@@ -68,7 +71,7 @@ private struct SettingsForm: View {
                     Spacer()
                     Button("Save", action: save)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(values == initial)
+                        .disabled(!readable || values == initial)
                         .accessibilityIdentifier("settings-save")
                 }
             }
@@ -88,6 +91,7 @@ private struct SettingsForm: View {
     }
 
     private func save() {
+        guard readable else { return }
         do {
             try FantasmaConfigLoader.saveSettings(values.changes(from: initial))
             error = nil
