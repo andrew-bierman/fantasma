@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Darwin
+import Foundation
 
 enum UpdateInstaller {
     struct Failure: LocalizedError {
@@ -42,6 +43,7 @@ enum UpdateInstaller {
     }
 
     private static func stage(_ release: UpdateRelease, beside app: URL) async throws -> URL {
+        try validateArchiveURL(release.archiveURL, version: release.version)
         let parent = app.deletingLastPathComponent()
         let folder = parent.appendingPathComponent(".fantasma-update-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -55,6 +57,7 @@ enum UpdateInstaller {
             guard try sha256Hex(of: download) == release.sha256 else {
                 throw Failure("The download checksum doesn’t match the release.")
             }
+            try validateArchiveEntries(at: download, version: release.version)
             try run("/usr/bin/ditto", ["-x", "-k", download.path, folder.path], failure: "The update ZIP couldn’t be opened.")
 
             let candidate = candidateURL(in: folder, version: release.version)
@@ -115,6 +118,206 @@ enum UpdateInstaller {
         guard infoPlistValues?.isSymbolicLink == false, infoPlistValues?.isRegularFile == true else {
             throw Failure("The app bundle is missing a valid Contents/Info.plist.")
         }
+    }
+
+    static func validateArchiveURL(_ url: URL, version: FantasmaVersion) throws {
+        let expectedPath = "/andrew-bierman/fantasma/releases/download/v\(version)/Fantasma-\(version)-arm64.zip"
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: true),
+              components.scheme == "https",
+              components.host?.lowercased() == "github.com",
+              components.port == nil,
+              components.user == nil,
+              components.password == nil,
+              components.percentEncodedPath == expectedPath,
+              components.query == nil,
+              components.fragment == nil else {
+            throw Failure("The update download URL isn’t an official Fantasma release archive.")
+        }
+    }
+
+    static func validateArchiveEntries(
+        at zipURL: URL,
+        version: FantasmaVersion,
+        maxUncompressedBytes: UInt64 = 512 * 1024 * 1024
+    ) throws {
+        let maxEntries = 10_000
+        let maxCentralDirectoryBytes: UInt64 = 64 * 1024 * 1024
+        let minEOCDSize = 22
+        let maxEOCDWindow = minEOCDSize + Int(UInt16.max)
+        let eocdSignature: UInt32 = 0x0605_4b50
+        let centralDirectorySignature: UInt32 = 0x0201_4b50
+
+        let handle: FileHandle
+        do {
+            handle = try FileHandle(forReadingFrom: zipURL)
+        } catch {
+            throw Failure("The update archive couldn’t be read.")
+        }
+        defer { try? handle.close() }
+
+        let fileSize = try handle.seekToEnd()
+        guard fileSize >= UInt64(minEOCDSize) else {
+            throw Failure("The update archive is truncated or invalid.")
+        }
+
+        let tailLength = Int(min(fileSize, UInt64(maxEOCDWindow)))
+        let tailStart = fileSize - UInt64(tailLength)
+        let tail = try readExact(from: handle, offset: tailStart, count: tailLength)
+
+        var eocdOffsetInTail: Int?
+        for candidate in stride(from: tail.count - minEOCDSize, through: 0, by: -1) {
+            if readUInt32LE(tail, at: candidate) == eocdSignature {
+                let commentLength = Int(readUInt16LE(tail, at: candidate + 20))
+                if candidate + minEOCDSize + commentLength == tail.count {
+                    eocdOffsetInTail = candidate
+                    break
+                }
+            }
+        }
+        guard let eocdIndex = eocdOffsetInTail else {
+            throw Failure("The update archive isn’t a valid ZIP file.")
+        }
+
+        let eocdFileOffset = tailStart + UInt64(eocdIndex)
+        let diskNumber = readUInt16LE(tail, at: eocdIndex + 4)
+        let centralDirDisk = readUInt16LE(tail, at: eocdIndex + 6)
+        let entriesOnDisk = readUInt16LE(tail, at: eocdIndex + 8)
+        let totalEntries = readUInt16LE(tail, at: eocdIndex + 10)
+        let centralDirSize = readUInt32LE(tail, at: eocdIndex + 12)
+        let centralDirOffset = readUInt32LE(tail, at: eocdIndex + 16)
+
+        guard diskNumber != 0xFFFF,
+              centralDirDisk != 0xFFFF,
+              entriesOnDisk != 0xFFFF,
+              totalEntries != 0xFFFF,
+              centralDirSize != 0xFFFF_FFFF,
+              centralDirOffset != 0xFFFF_FFFF else {
+            throw Failure("ZIP64 update archives aren’t supported.")
+        }
+        guard diskNumber == 0, centralDirDisk == 0, entriesOnDisk == totalEntries else {
+            throw Failure("Multi-disk update archives aren’t supported.")
+        }
+        guard totalEntries > 0, Int(totalEntries) <= maxEntries else {
+            throw Failure("The update archive contains an unexpected number of entries.")
+        }
+
+        let cdOffset = UInt64(centralDirOffset)
+        let cdSize = UInt64(centralDirSize)
+        let (cdEnd, cdOverflow) = cdOffset.addingReportingOverflow(cdSize)
+        guard !cdOverflow, cdSize > 0, cdSize <= maxCentralDirectoryBytes, cdEnd <= eocdFileOffset else {
+            throw Failure("The update archive directory is corrupted.")
+        }
+
+        let cdData = try readExact(from: handle, offset: cdOffset, count: Int(cdSize))
+        let expectedPrefix = "Fantasma-\(version)/"
+        var totalUncompressed: UInt64 = 0
+        var cursor = 0
+
+        for _ in 0..<Int(totalEntries) {
+            guard cursor + 46 <= cdData.count else {
+                throw Failure("The update archive directory is truncated.")
+            }
+            guard readUInt32LE(cdData, at: cursor) == centralDirectorySignature else {
+                throw Failure("The update archive contains an invalid entry header.")
+            }
+
+            let versionMadeBy = readUInt16LE(cdData, at: cursor + 4)
+            let generalPurposeFlag = readUInt16LE(cdData, at: cursor + 8)
+            let compressedSize = readUInt32LE(cdData, at: cursor + 20)
+            let uncompressedSize = readUInt32LE(cdData, at: cursor + 24)
+            let fileNameLength = Int(readUInt16LE(cdData, at: cursor + 28))
+            let extraFieldLength = Int(readUInt16LE(cdData, at: cursor + 30))
+            let commentLength = Int(readUInt16LE(cdData, at: cursor + 32))
+            let diskNumberStart = readUInt16LE(cdData, at: cursor + 34)
+            let externalAttrs = readUInt32LE(cdData, at: cursor + 38)
+            let localHeaderOffset = readUInt32LE(cdData, at: cursor + 42)
+
+            guard compressedSize != 0xFFFF_FFFF,
+                  uncompressedSize != 0xFFFF_FFFF,
+                  localHeaderOffset != 0xFFFF_FFFF,
+                  diskNumberStart != 0xFFFF else {
+                throw Failure("ZIP64 update archive entries aren’t supported.")
+            }
+            guard diskNumberStart == 0 else {
+                throw Failure("Multi-disk update archives aren’t supported.")
+            }
+            guard (generalPurposeFlag & 0x0001) == 0 else {
+                throw Failure("Encrypted update archives aren’t supported.")
+            }
+            let (localHeaderEnd, localOverflow) = UInt64(localHeaderOffset).addingReportingOverflow(30)
+            guard !localOverflow, localHeaderEnd <= cdOffset else {
+                throw Failure("The update archive entry offset is invalid.")
+            }
+
+            let nameStart = cursor + 46
+            let nameEnd = nameStart + fileNameLength
+            let entryEnd = nameEnd + extraFieldLength + commentLength
+            guard entryEnd <= cdData.count else {
+                throw Failure("The update archive entry metadata is truncated.")
+            }
+
+            let nameSlice = cdData[(cdData.startIndex + nameStart)..<(cdData.startIndex + nameEnd)]
+            guard !nameSlice.isEmpty,
+                  !nameSlice.contains(0),
+                  let name = String(bytes: nameSlice, encoding: .utf8),
+                  !name.isEmpty else {
+                throw Failure("The update archive contains an invalid entry name.")
+            }
+
+            let components = name.split(separator: "/", omittingEmptySubsequences: false)
+            guard !name.contains("\\"),
+                  !name.hasPrefix("/"),
+                  !components.contains(".."),
+                  name == expectedPrefix || name.hasPrefix(expectedPrefix) else {
+                throw Failure("The update archive contains an unexpected path: \(name)")
+            }
+
+            let hostOS = versionMadeBy >> 8
+            if hostOS == 3 || hostOS == 19 {
+                let fileType = (externalAttrs >> 16) & 0o170000
+                if fileType == 0o120000 {
+                    throw Failure("The update archive contains an unsupported symbolic link.")
+                }
+            }
+
+            let (nextTotal, sizeOverflow) = totalUncompressed.addingReportingOverflow(UInt64(uncompressedSize))
+            guard !sizeOverflow, nextTotal <= maxUncompressedBytes else {
+                throw Failure("The update archive exceeds the maximum allowed size.")
+            }
+            totalUncompressed = nextTotal
+
+            cursor = entryEnd
+        }
+
+        guard cursor == cdData.count else {
+            throw Failure("The update archive directory has unexpected trailing data.")
+        }
+    }
+
+    private static func readExact(from handle: FileHandle, offset: UInt64, count: Int) throws -> Data {
+        try handle.seek(toOffset: offset)
+        var result = Data()
+        result.reserveCapacity(count)
+        while result.count < count {
+            guard let chunk = try handle.read(upToCount: count - result.count), !chunk.isEmpty else {
+                throw Failure("The update archive is truncated or corrupted.")
+            }
+            result.append(chunk)
+        }
+        return result
+    }
+
+    private static func readUInt16LE(_ data: Data, at offset: Int) -> UInt16 {
+        let base = data.startIndex + offset
+        return UInt16(data[base]) | (UInt16(data[base + 1]) << 8)
+    }
+
+    private static func readUInt32LE(_ data: Data, at offset: Int) -> UInt32 {
+        let base = data.startIndex + offset
+        return UInt32(data[base])
+            | (UInt32(data[base + 1]) << 8)
+            | (UInt32(data[base + 2]) << 16)
+            | (UInt32(data[base + 3]) << 24)
     }
 
     static func sha256Hex(of fileURL: URL) throws -> String {
