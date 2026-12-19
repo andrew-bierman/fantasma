@@ -423,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleFloatRequested(_ notification: Notification) {
-        toggle()
+        toggle(oneShotFrame: FantasmaCLI.parseOneShotFrame(from: notification.userInfo))
     }
 
     /// System appearance flipped: apply the pair's matching side to every
@@ -640,11 +640,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private var preOneShotFrame: NSRect?
+
     /// Best-effort snapshot of the float's current frame into the state
     /// file. Called on hide, live-resize end, and quit; a failed write is
     /// logged, never fatal.
     private func persistFloatFrame() {
-        guard config.rememberFrame, let window else { return }
+        guard config.rememberFrame, preOneShotFrame == nil, let window else { return }
         let visibleFrame = window.screen?.visibleFrame
             ?? NSScreen.main?.visibleFrame
             ?? window.frame
@@ -658,27 +660,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Show / hide / toggle
 
-    private func toggle() {
+    private func toggle(oneShotFrame: FloatFrameState? = nil) {
         guard let window else { return }
         if window.isVisible {
             hide()
         } else {
-            show()
+            show(oneShotFrame: oneShotFrame)
         }
     }
 
-    private func show() {
+    private func show(oneShotFrame: FloatFrameState? = nil) {
         guard let window else { return }
         gate.showRequested()
         cancelSummonTimers()
         finalActivationRetryUsed = false
         lsReopenFired = false
+        if let oneShotFrame {
+            applyOneShotFrame(oneShotFrame)
+        }
         // Present the window in this pass. Building the surface (SPM config
         // parse ×2 + PTY + login shell fork) blocks the main thread for
         // ~100–200 ms; making the window key first puts the rounded float
         // on screen within a frame and the shell streams in right after.
         window.makeKeyAndOrderFront(nil)
-        applyOneShotFrame()
         fantasmaLog("show: window presented")
         DispatchQueue.main.async { [weak self] in
             guard let self, let window = self.window, window.isVisible else { return }
@@ -695,17 +699,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// One-shot frame override from the CLI (`+toggle-float --width …`).
-    /// The CLI writes /tmp/fantasma-pending-frame in FloatFrameState's
-    /// `key = value` format; it wins over config and state for exactly one
-    /// summon, then the file is consumed. (Regression fix: the fleet's
-    /// frame-persistence work replaced the launch-frame path and dropped
-    /// the consumer, leaving the CLI flags dead.)
-    private func applyOneShotFrame() {
-        let path = "/tmp/fantasma-pending-frame"
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
-        try? FileManager.default.removeItem(atPath: path)
+    /// Delivered via `.fantasmaToggleFloat` `userInfo`; wins over config and
+    /// persisted state for a single summon without overwriting `state.toml`.
+    private func applyOneShotFrame(_ oneShot: FloatFrameState) {
         guard let window, let visible = NSScreen.main?.visibleFrame else { return }
-        let oneShot = FloatFrameState.parse(text)
+        if preOneShotFrame == nil {
+            preOneShotFrame = window.frame
+        }
         var size = window.frame.size
         if let width = oneShot.width { size.width = CGFloat(width) }
         if let height = oneShot.height { size.height = CGFloat(height) }
@@ -716,7 +716,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let y = oneShot.y { origin.y = visible.maxY - CGFloat(y) - size.height }
         origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
         origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-        window.setFrame(NSRect(origin: origin, size: size), display: true)
+        window.setFrame(NSRect(origin: origin, size: size), display: false)
         fantasmaLog("one-shot frame: \(Int(size.width))x\(Int(size.height)) @ \(Int(origin.x)),\(Int(origin.y))")
     }
 
@@ -820,12 +820,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let window, window.isVisible else { return }
         // Last frame before the float leaves the screen: hide is the only
         // persist point that sees a plain drag-move (no live resize).
-        persistFloatFrame()
+        let restoreFrame = preOneShotFrame
+        if restoreFrame == nil {
+            persistFloatFrame()
+        }
         fantasmaLog("hide")
         // End the search while the surface is still live; with clear_on_open
         // the bar is rebuilt fresh on the next summon anyway.
         findBar?.close()
         window.orderOut(nil)
+        if let restoreFrame {
+            preOneShotFrame = nil
+            window.setFrame(restoreFrame, display: false)
+        }
         // clear_on_open (R17): the shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
         if config.clearOnOpen {
