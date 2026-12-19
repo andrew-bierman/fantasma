@@ -181,6 +181,8 @@ enum FantasmaConfigLoader {
         } catch let error as CocoaError
             where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             text = ""
+        } catch let error as POSIXError where error.code == .ENOENT {
+            text = ""
         }
         let (body, hasBOM) = strippingUTF8BOM(text)
         var lines = splitLinesPreservingEndings(body)
@@ -299,9 +301,7 @@ enum FantasmaConfigLoader {
             } catch let error as CocoaError
                 where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
                 return URL(fileURLWithPath: current)
-            } catch let error as NSError
-                where error.domain == NSPOSIXErrorDomain
-                    && error.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+            } catch let error as POSIXError where error.code == .ENOENT {
                 return URL(fileURLWithPath: current)
             }
             guard (attributes[.type] as? FileAttributeType) == .typeSymbolicLink else {
@@ -345,9 +345,7 @@ enum FantasmaConfigLoader {
         } catch let error as CocoaError
             where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
             return (true, [], false)
-        } catch let error as NSError
-            where error.domain == NSPOSIXErrorDomain
-                && error.code == Int(POSIXErrorCode.ENOENT.rawValue) {
+        } catch let error as POSIXError where error.code == .ENOENT {
             return (true, [], false)
         } catch {
             return (
