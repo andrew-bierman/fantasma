@@ -64,3 +64,8 @@ jobs:
 
       - name: Bundle assembly
         run: scripts/build-app.sh
+
+      - name: Bundle & CLI E2E
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: scripts/e2e.sh --bundle-only
