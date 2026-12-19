@@ -298,4 +298,34 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(result.config.fontFamily)
         XCTAssertEqual(SettingsValues(result.config).command, "")
     }
+
+    func testSaveSettingsPreservesDanglingSymlinkAndRejectsCyclicSymlink() throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let linkDir = directory.appendingPathComponent("links")
+        try fm.createDirectory(at: linkDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let link = linkDir.appendingPathComponent("fantasma.conf")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "../targets/nested/fantasma.conf")
+
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "menu_bar_icon": "false"], path: link.path)
+        let attrs = try fm.attributesOfItem(atPath: link.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeSymbolicLink)
+
+        let target = directory.appendingPathComponent("targets/nested/fantasma.conf")
+        XCTAssertTrue(fm.fileExists(atPath: target.path))
+        let loaded = FantasmaConfigLoader.load(path: link.path, ghosttyPath: ghostty.path)
+        XCTAssertEqual(loaded.theme, "Nord")
+        XCTAssertFalse(loaded.menuBarIcon)
+
+        let loopA = directory.appendingPathComponent("loop-a.conf")
+        let loopB = directory.appendingPathComponent("loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: "loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: "loop-a.conf")
+        XCTAssertThrowsError(
+            try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: loopA.path)
+        )
+    }
 }
