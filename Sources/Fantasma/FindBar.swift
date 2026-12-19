@@ -42,14 +42,33 @@ final class FindBarController: NSObject {
     private static let panelInset: CGFloat = 12
 
     let panel: NSVisualEffectView
-    private let field = NSTextField(string: "")
-    /// Weak because the float rebuilds surface + bar together on teardown
-    /// (clear_on_open) while a stale bar can briefly outlive its surface.
-    private weak var surface: TerminalSurface?
+    let field = NSTextField(string: "")
+    private let performAction: @MainActor (String) -> Void
+    private let focusTerminal: @MainActor () -> Void
+    private let isShiftPressed: @MainActor () -> Bool
     private(set) var isShown = false
 
-    init(surface: TerminalSurface) {
-        self.surface = surface
+    convenience init(surface: TerminalSurface) {
+        self.init(
+            performAction: { [weak surface] action in
+                _ = surface?.terminalView.performBindingAction(action)
+            },
+            focusTerminal: { [weak surface] in
+                surface?.focus()
+            }
+        )
+    }
+
+    init(
+        performAction: @escaping @MainActor (String) -> Void,
+        focusTerminal: @escaping @MainActor () -> Void,
+        isShiftPressed: (@MainActor () -> Bool)? = nil
+    ) {
+        self.performAction = performAction
+        self.focusTerminal = focusTerminal
+        self.isShiftPressed = isShiftPressed ?? {
+            NSApplication.shared.currentEvent?.modifierFlags.contains(.shift) ?? false
+        }
 
         let panel = NSVisualEffectView(
             frame: NSRect(
@@ -138,10 +157,11 @@ final class FindBarController: NSObject {
         isShown = false
         panel.isHidden = true
         fantasmaLog("find close")
-        _ = surface?.terminalView.performBindingAction(Action.endSearch)
+        performAction(Action.endSearch)
+        _ = field.abortEditing()
         field.stringValue = ""
         // Refocusing the terminal also ends the field editor's edit session.
-        surface?.focus()
+        focusTerminal()
     }
 
     private var fieldIsFocused: Bool {
@@ -155,7 +175,7 @@ extension FindBarController: NSTextFieldDelegate {
         // needle changed and keeps its results when it did not. An empty
         // needle stops the search thread.
         let needle = field.stringValue
-        _ = surface?.terminalView.performBindingAction(Action.search(needle: needle))
+        performAction(Action.search(needle: needle))
     }
 
     func control(
@@ -167,10 +187,8 @@ extension FindBarController: NSTextFieldDelegate {
         case #selector(NSTextView.insertNewline(_:)):
             // Enter → next match, Shift+Enter → previous. The current
             // event is the keyDown that produced the newline command.
-            let shift = NSApp.currentEvent?.modifierFlags.contains(.shift) ?? false
-            _ = surface?.terminalView.performBindingAction(
-                Action.navigate(shift ? .previous : .next)
-            )
+            let shift = isShiftPressed()
+            performAction(Action.navigate(shift ? .previous : .next))
             return true
         case #selector(NSResponder.cancelOperation(_:)):
             close()
