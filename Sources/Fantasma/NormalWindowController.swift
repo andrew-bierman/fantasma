@@ -110,18 +110,22 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
 
     // MARK: - Busy-state title (justty port)
 
-    /// Target/selector keeps the tick on the main run loop and matches the
-    /// AppDelegate's observer style; the timer retains self until close()
-    /// invalidates it, which every teardown path (window close button,
-    /// Cmd+W, shell exit, app quit) reaches through close().
+    /// Block-based timer with `[weak self]` avoids retaining the controller
+    /// across the run loop; invalidates itself automatically if the controller
+    /// is deallocated without going through `close()`.
     private func startTitlePolling() {
         let timer = Timer(
             timeInterval: BusyTitle.pollInterval,
-            target: self,
-            selector: #selector(titlePollTick),
-            userInfo: nil,
             repeats: true
-        )
+        ) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            MainActor.assumeIsolated {
+                self.titlePollTick()
+            }
+        }
         // Common mode keeps ticking while menus are tracked or a window
         // drag runs, where the default mode would pause the poll.
         RunLoop.main.add(timer, forMode: .common)
@@ -134,7 +138,7 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         titlePollTimer = nil
     }
 
-    @objc private func titlePollTick() {
+    private func titlePollTick() {
         guard !closed else {
             stopTitlePolling()
             return
