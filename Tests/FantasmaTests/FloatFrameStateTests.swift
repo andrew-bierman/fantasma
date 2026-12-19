@@ -232,4 +232,70 @@ final class FloatFrameStateTests: XCTestCase {
         XCTAssertEqual(merged.floatX, 10_000)
         XCTAssertEqual(merged.floatY, 10_000)
     }
+
+    func testDegenerateScreenSmallerThanMinimumClampsSafely() {
+        let tiny = NSRect(x: 0, y: 0, width: 200, height: 120)
+        let merged = FloatFrameState.merged(
+            into: FantasmaConfig(),
+            state: FloatFrameState(x: 50, y: 50, width: 400, height: 300),
+            visibleFrame: tiny
+        )
+        XCTAssertEqual(merged.floatWidth, Int(OverlayGeometry.minimumSize.width))
+        XCTAssertEqual(merged.floatHeight, Int(OverlayGeometry.minimumSize.height))
+        XCTAssertEqual(merged.floatX, 0)
+        XCTAssertEqual(merged.floatY, 0)
+
+        let placed = OverlayGeometry.frame(for: tiny, config: merged)
+        XCTAssertEqual(placed, tiny)
+    }
+
+    func testOversizedConfigWidthWithSavedStateXClampsOriginToZero() {
+        let visible = NSRect(x: 0, y: 0, width: 800, height: 600)
+        var config = FantasmaConfig()
+        config.floatWidth = 1200
+        let merged = FloatFrameState.merged(
+            into: config,
+            state: FloatFrameState(x: 250, y: 40),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(merged.floatWidth, 1200)
+        XCTAssertEqual(merged.floatX, 0)
+        XCTAssertEqual(merged.floatY, 40)
+    }
+
+    func testPartialSavedStateMergesOnlyProvidedFields() {
+        let visible = NSRect(x: 0, y: 0, width: 1200, height: 800)
+
+        let onlyX = FloatFrameState.merged(
+            into: FantasmaConfig(),
+            state: FloatFrameState(x: 90),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(onlyX.floatX, 90)
+        XCTAssertNil(onlyX.floatY)
+        XCTAssertNil(onlyX.floatWidth)
+        XCTAssertNil(onlyX.floatHeight)
+
+        let onlySize = FloatFrameState.merged(
+            into: FantasmaConfig(),
+            state: FloatFrameState(width: 720, height: 410),
+            visibleFrame: visible
+        )
+        XCTAssertNil(onlySize.floatX)
+        XCTAssertNil(onlySize.floatY)
+        XCTAssertEqual(onlySize.floatWidth, 720)
+        XCTAssertEqual(onlySize.floatHeight, 410)
+    }
+
+    func testFromFrameRoundsFractionalAndNegativeOffsets() {
+        let visible = NSRect(x: 100, y: 50, width: 800, height: 600)
+        let frame = NSRect(x: 97.4, y: 451.6, width: 559.6, height: 359.4)
+        let state = FloatFrameState.from(frame: frame, visibleFrame: visible)
+        // minX - visible.minX = -2.6 -> -3
+        XCTAssertEqual(state.x, -3)
+        // visible.maxY (650) - frame.maxY (811.0) = -161.0 -> -161
+        XCTAssertEqual(state.y, -161)
+        XCTAssertEqual(state.width, 560)
+        XCTAssertEqual(state.height, 359)
+    }
 }

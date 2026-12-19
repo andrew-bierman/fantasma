@@ -15,13 +15,31 @@ final class EdgeResizeControllerView: NSView {
         static let bottom = Edges(rawValue: 1 << 3)
     }
 
+    /// Optional predicate evaluated for interior Cmd-clicks (point in this
+    /// view's coordinates). Returning `true` passes the click through to views
+    /// underneath (e.g. a hovered terminal link or the open find bar) instead
+    /// of starting a window drag. Edge resize zones are always claimed.
+    var shouldPassThroughCommandClick: ((NSPoint) -> Bool)?
+
     /// Self only where this view should own the click: edge zones for
-    /// resizing, anywhere while Cmd is held for window dragging. Interior
-    /// unmodified clicks pass through to the terminal.
+    /// resizing, anywhere while Cmd is held for window dragging (unless the
+    /// pass-through predicate claims the click). Interior unmodified clicks
+    /// pass through to the terminal.
     override func hitTest(_ point: NSPoint) -> NSView? {
+        hitTest(point, modifierFlags: NSEvent.modifierFlags)
+    }
+
+    func hitTest(_ point: NSPoint, modifierFlags: NSEvent.ModifierFlags) -> NSView? {
         let local = convert(point, from: superview)
+        guard local.x >= bounds.minX, local.x <= bounds.maxX,
+              local.y >= bounds.minY, local.y <= bounds.maxY else { return nil }
         if !Self.edges(at: local, in: bounds).isEmpty { return self }
-        if NSEvent.modifierFlags.contains(.command) { return self }
+        if modifierFlags.contains(.command) {
+            if shouldPassThroughCommandClick?(local) == true {
+                return nil
+            }
+            return self
+        }
         return nil
     }
 

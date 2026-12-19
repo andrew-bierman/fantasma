@@ -39,6 +39,8 @@ final class TerminalSurface: NSObject {
     /// for a hovered link; uses `.set()` instead of AppKit's global push/pop
     /// stack so multiple windows and text fields cannot corrupt each other.
     private var showingLinkCursor = false
+    /// Whether the pointer is currently hovering an openable terminal link.
+    var isHoveringLink: Bool { showingLinkCursor }
 
     private static let termName = "xterm-256color"
 
@@ -130,10 +132,13 @@ final class TerminalSurface: NSObject {
         guard !isTearingDown else { return }
         isTearingDown = true
         shellHasExited = true
+        onShellExit = nil
+        onWorkingDirectoryChange = nil
         if showingLinkCursor {
             NSCursor.arrow.set()
             showingLinkCursor = false
         }
+        terminalView.delegate = nil
         terminalView.controller = nil
     }
 
@@ -193,15 +198,38 @@ final class TerminalSurface: NSObject {
         return ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     }
 
+    /// Resolves `CFBundleShortVersionString` from the resolved `.app` bundle
+    /// (handling symlinked CLI launches), falling back to `Bundle.main`.
+    nonisolated static func resolvedProgramVersion(
+        executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "",
+        bundleURL: URL = Bundle.main.bundleURL
+    ) -> String? {
+        if let appBundleURL = FantasmaCLI.resolveAppBundleURL(
+            executablePath: executablePath,
+            bundleURL: bundleURL
+        ),
+           let version = Bundle(url: appBundleURL)?.object(
+               forInfoDictionaryKey: "CFBundleShortVersionString"
+           ) as? String,
+           !version.isEmpty {
+            return version
+        }
+        if let version = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String,
+           !version.isEmpty {
+            return version
+        }
+        return nil
+    }
+
     private static func surfaceEnvironment() -> [String: String] {
         var environment = [
             "TERM": termName,
             "COLORTERM": "truecolor",
             "TERM_PROGRAM": "Fantasma",
         ]
-        if let version = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String, !version.isEmpty {
+        if let version = Self.resolvedProgramVersion() {
             environment["TERM_PROGRAM_VERSION"] = version
         }
         if ProcessInfo.processInfo.environment["LANG"] == nil {
@@ -221,6 +249,7 @@ extension TerminalSurface: TerminalSurfaceCloseDelegate {
 
 extension TerminalSurface: TerminalSurfaceBellDelegate {
     func terminalDidRingBell() {
+        guard !isTearingDown else { return }
         NSSound.beep()
         // Dock attention is only meaningful when the user is somewhere
         // else; bouncing while Fantasma is frontmost is just noise.
@@ -231,6 +260,7 @@ extension TerminalSurface: TerminalSurfaceBellDelegate {
 
 extension TerminalSurface: TerminalSurfacePwdDelegate {
     func terminalDidChangeWorkingDirectory(_ path: String) {
+        guard !isTearingDown else { return }
         onWorkingDirectoryChange?(path)
     }
 }
@@ -251,6 +281,15 @@ extension TerminalSurface: TerminalSurfaceOpenURLDelegate {
     /// opening one is pointless at best.
     nonisolated static func openableURL(from raw: String) -> URL? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        for scalar in trimmed.unicodeScalars {
+            if scalar.value <= 0x20
+                || scalar.value == 0x7F
+                || CharacterSet.whitespacesAndNewlines.contains(scalar)
+                || CharacterSet.controlCharacters.contains(scalar) {
+                return nil
+            }
+        }
         guard let parsed = URL(string: trimmed),
               let scheme = parsed.scheme?.lowercased(),
               Self.openURLSchemes.contains(scheme)
@@ -259,14 +298,28 @@ extension TerminalSurface: TerminalSurfaceOpenURLDelegate {
         case "http", "https":
             guard let host = parsed.host, !host.isEmpty else { return nil }
         case "mailto":
-            guard !parsed.path.isEmpty else { return nil }
+            guard parsed.host == nil,
+                  !parsed.path.isEmpty,
+                  !parsed.path.hasPrefix("/")
+            else { return nil }
+            let parts = parsed.path.split(separator: "@", maxSplits: 2, omittingEmptySubsequences: false)
+            guard parts.count == 2,
+                  !parts[0].isEmpty,
+                  !parts[1].isEmpty,
+                  !parts[1].contains("/")
+            else { return nil }
         default:
             return nil
         }
         return parsed
     }
 
+    nonisolated static func shouldShowLinkCursor(for url: String?, allowsLinkOpen: Bool) -> Bool {
+        allowsLinkOpen && url.flatMap(openableURL(from:)) != nil
+    }
+
     func terminalDidRequestOpenURL(_ url: String, kind: TerminalOpenURLKind) {
+        guard !isTearingDown else { return }
         // `kind` selects upstream styling (plain text vs OSC 8 vs HTML; the
         // wrapper maps every non-text/html kind to .unknown). Safety lives
         // in the scheme allowlist, so every kind flows through it alike.
@@ -277,10 +330,12 @@ extension TerminalSurface: TerminalSurfaceOpenURLDelegate {
 
 extension TerminalSurface: TerminalSurfaceHoverLinkDelegate {
     func terminalDidUpdateHoverLink(_ url: String?) {
-        // With link_url off the gate drops opens, so the affordance must not
-        // advertise them. Set cursors directly rather than mutating the
-        // process-global NSCursor stack, which other windows and fields share.
-        if url != nil, allowsLinkOpen {
+        guard !isTearingDown else { return }
+        // With link_url off or a non-openable URL the gate drops opens, so
+        // the affordance must not advertise them. Set cursors directly rather
+        // than mutating the process-global NSCursor stack, which other
+        // windows and fields share.
+        if Self.shouldShowLinkCursor(for: url, allowsLinkOpen: allowsLinkOpen) {
             if !showingLinkCursor {
                 NSCursor.pointingHand.set()
                 showingLinkCursor = true

@@ -69,9 +69,19 @@ enum BusyTitle {
                 return basename
             }
         }
-        var name = [CChar](repeating: 0, count: Int(MAXCOMLEN))
-        guard proc_name(pid, &name, UInt32(MAXCOMLEN)) > 0 else { return nil }
-        return string(from: name)
+        return fallbackProcessName(for: pid)
+    }
+
+    /// Fallback executable name via `proc_name` when `proc_pidpath` is
+    /// unavailable. Sizes the buffer to `2 * MAXCOMLEN + 1` so macOS returns
+    /// the full `p_name` (up to `2 * MAXCOMLEN` bytes plus NUL) instead of
+    /// truncating to `p_comm` (`MAXCOMLEN`).
+    internal static func fallbackProcessName(for pid: pid_t) -> String? {
+        let bufferSize = Int(MAXCOMLEN) * 2 + 1
+        var name = [CChar](repeating: 0, count: bufferSize)
+        guard proc_name(pid, &name, UInt32(bufferSize)) > 0 else { return nil }
+        let resolved = string(from: name)
+        return resolved.isEmpty ? nil : resolved
     }
 
     /// Null-terminated CChar buffer → String, without the deprecated
