@@ -17,7 +17,10 @@ BRANCH="$(git branch --show-current)"
 
 [ -z "$(git status --porcelain)" ] || fail "working tree is dirty"
 
-git fetch --tags -q
+git fetch origin main --tags -q
+LOCAL_HEAD="$(git rev-parse HEAD)"
+ORIGIN_MAIN="$(git rev-parse origin/main)"
+[ "$LOCAL_HEAD" = "$ORIGIN_MAIN" ] || fail "HEAD ($LOCAL_HEAD) != origin/main ($ORIGIN_MAIN)"
 if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
   fail "tag v$VERSION already exists — tags are immutable, bump VERSION instead"
 fi

@@ -30,8 +30,11 @@ echo "Signing with: $IDENTITY"
 codesign --force --options runtime --sign "$IDENTITY" --timestamp "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
-ZIP="$ROOT/Fantasma-notarize.zip"
-trap 'rm -f "$ZIP"' EXIT
+SCRATCH_ROOT="${TMPDIR:-${RUNNER_TEMP:-$HOME/.cache/fantasma/tmp}}"
+mkdir -p "$SCRATCH_ROOT"
+WORK_DIR="$(mktemp -d "$SCRATCH_ROOT/fantasma-notarize.XXXXXX")"
+ZIP="$WORK_DIR/Fantasma-notarize.zip"
+trap 'rm -rf "$WORK_DIR"' EXIT
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 echo "Submitting to Apple notary service (this can take a few minutes)..."
@@ -60,5 +63,4 @@ fi
 
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
-rm -f "$ZIP"
 echo "Notarized + stapled: $APP"
