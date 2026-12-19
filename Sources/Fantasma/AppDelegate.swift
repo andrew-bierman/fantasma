@@ -21,19 +21,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var reopenTimestamp: Date?
     private var isQuitting = false
     private var normalWindows: [NormalWindowController] = []
-    private let pinned = CommandLine.arguments.contains("--pin")
+    private let pinned: Bool
     private let launchCommandOverride: String?
     private var config = FantasmaConfigLoader.load()
     private var hotkeyRef: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
+    private var appearanceObservation: NSKeyValueObservation?
     /// OSC 7 reports from every live surface; new float shells and new
     /// normal windows spawn in the most recently active surface's cwd.
     private var cwdTracker = LastWorkingDirectory()
 
     private let cornerRadius: CGFloat = 14
 
-    init(commandOverride: String? = nil) {
+    /// Returns whether Fantasma can safely downgrade from `.regular` back to
+    /// `.accessory` without hiding the menu bar out from under an active
+    /// normal window, visible float, or visible Settings window.
+    nonisolated static func shouldDowngradeToAccessory(
+        hasNormalWindows: Bool,
+        floatVisible: Bool,
+        settingsVisible: Bool
+    ) -> Bool {
+        !hasNormalWindows && !floatVisible && !settingsVisible
+    }
+
+    /// Resolves the next live config on reload, preserving `previous.hotkey`
+    /// when the reloaded file had an invalid `hotkey` value (which the config
+    /// loader drops to `""` alongside an `.invalidValue` diagnostic).
+    nonisolated static func resolvedReloadConfig(
+        previous: FantasmaConfig,
+        loaded: FantasmaConfigLoadResult
+    ) -> FantasmaConfig? {
+        guard loaded.primaryReadable else { return nil }
+        var next = loaded.config
+        if next.hotkey.isEmpty,
+           loaded.diagnostics.contains(where: { $0.key == "hotkey" && $0.kind == .invalidValue }) {
+            next.hotkey = previous.hotkey
+        }
+        return next
+    }
+
+    init(commandOverride: String? = nil, pinned: Bool = false) {
         self.launchCommandOverride = commandOverride
+        self.pinned = pinned
         super.init()
     }
 
@@ -217,6 +246,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             suspensionBehavior: .deliverImmediately
         )
+        appearanceObservation = NSApplication.shared.observe(\.effectiveAppearance, options: []) { [weak self] _, _ in
+            guard let self else { return }
+            Task { @MainActor in
+                self.applyCurrentSystemAppearance()
+            }
+        }
 
         self.window = window
         show()
@@ -321,15 +356,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openSettings(_ sender: Any?) {
         if !pinned, window?.isVisible == true { hide() }
         if settingsWindow?.isVisible != true {
+            if let previous = settingsWindow {
+                NotificationCenter.default.removeObserver(
+                    self,
+                    name: NSWindow.willCloseNotification,
+                    object: previous
+                )
+            }
             let settings = makeSettingsWindow { [weak self] in
                 self?.reloadConfig()
                 self?.settingsWindow?.close()
             }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(settingsWindowWillClose(_:)),
+                name: NSWindow.willCloseNotification,
+                object: settings
+            )
             settings.center()
             settingsWindow = settings
         }
         settingsWindow?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func settingsWindowWillClose(_ notification: Notification) {
+        guard let closing = notification.object as? NSWindow, closing === settingsWindow else { return }
+        NotificationCenter.default.removeObserver(
+            self,
+            name: NSWindow.willCloseNotification,
+            object: closing
+        )
+        settingsWindow = nil
+        DispatchQueue.main.async { [weak self] in
+            self?.downgradeToAccessoryIfAppropriate()
+        }
+    }
+
+    private func downgradeToAccessoryIfAppropriate() {
+        guard NSApp.activationPolicy() != .accessory else { return }
+        if Self.shouldDowngradeToAccessory(
+            hasNormalWindows: !normalWindows.isEmpty,
+            floatVisible: window?.isVisible == true,
+            settingsVisible: settingsWindow?.isVisible == true
+        ) {
+            NSApp.setActivationPolicy(.accessory)
+        }
     }
 
     /// Resolves the running `.app` bundle even when launched via a symlink
@@ -401,12 +473,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        appearanceObservation?.invalidate()
+        appearanceObservation = nil
         unregisterGlobalHotkey()
         // Last frame of the session; earlier writes already captured
         // hides and resize-ends, this covers quit-without-hide.
         persistFloatFrame()
         NSEvent.removeMonitor(keyMonitor as Any)
         keyMonitor = nil
+        findBar?.close()
+        findBar = nil
         if let surface {
             cwdTracker.remove(ObjectIdentifier(surface))
         }
@@ -477,6 +553,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// live surface in place (shells keep running). The controller no-ops
     /// on repeated identical themes, so duplicate posts are harmless.
     @objc private func systemAppearanceChanged(_ notification: Notification) {
+        DispatchQueue.main.async { [weak self] in
+            self?.applyCurrentSystemAppearance()
+        }
+    }
+
+    private func applyCurrentSystemAppearance() {
         let name = TerminalSurface.effectiveThemeName(for: config)
         if let surface {
             surface.applyTheme(named: name)
@@ -493,14 +575,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func reloadConfig() {
         let previous = config
-        let loaded = FantasmaConfigLoader.loadWithStatus()
+        let loaded = FantasmaConfigLoader.loadWithDiagnostics()
         // An unreadable primary config is a transient failure, not the
         // user clearing their settings — keep the previous config intact.
-        guard loaded.primaryReadable else {
+        guard let nextConfig = Self.resolvedReloadConfig(previous: previous, loaded: loaded) else {
             fantasmaLog("config read failed; keeping previous config")
             return
         }
-        config = loaded.config
+        if loaded.config.hotkey.isEmpty,
+           let invalidHotkey = loaded.diagnostics.first(where: { $0.key == "hotkey" && $0.kind == .invalidValue }) {
+            fantasmaLog("ignoring invalid hotkey during reload (\(invalidHotkey.message)); keeping previous binding \"\(previous.hotkey)\"")
+        }
+        config = nextConfig
         guard config != previous else { return }
         syncStatusMenu()
         rebindHotkeyIfNeeded(previous: previous)
@@ -524,6 +610,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // — that shell dies on the next hide anyway, so rebuilding it now
         // honors theme/font/padding/link/command changes immediately.
         guard config.clearOnOpen, let window else { return }
+        if !window.isVisible {
+            if let surface {
+                findBar?.close()
+                findBar = nil
+                cwdTracker.remove(ObjectIdentifier(surface))
+                surface.teardown()
+                self.surface = nil
+                window.contentView = nil
+            }
+            return
+        }
         let surfaceChanged = themeChanged
             || config.fontSize != previous.fontSize
             || config.padding != previous.padding
@@ -532,6 +629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || config.linkUrl != previous.linkUrl
             || config.command != previous.command
         guard surfaceChanged, let surface else { return }
+        findBar?.close()
+        findBar = nil
         cwdTracker.remove(ObjectIdentifier(surface))
         surface.teardown()
         self.surface = nil
@@ -568,27 +667,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             config.hotkey = previous.hotkey
             fantasmaLog("rebind failed; kept previous binding \"\(previous.hotkey)\"")
         } else {
+            config.hotkey = ""
             fantasmaLog("rebind failed; hotkey disabled")
         }
     }
 
     private func openNormalWindow(commandOverride: String? = nil) {
+        let spawnDirectory = cwdTracker.spawnDirectory()
+        if !pinned, window?.isVisible == true {
+            hide()
+        }
         let controller = NormalWindowController(
             config: config,
-            workingDirectory: cwdTracker.spawnDirectory(),
+            workingDirectory: spawnDirectory,
             commandOverride: commandOverride ?? launchCommandOverride
         )
         trackWorkingDirectory(of: controller.surface)
         controller.onClosed = { [weak self] finished in
-            self?.normalWindows.removeAll { $0 === finished }
+            guard let self else { return }
+            self.normalWindows.removeAll { $0 === finished }
             // Drop the closed window's surface entry so its identifier is
             // not retained after close.
-            self?.cwdTracker.remove(ObjectIdentifier(finished.surface))
+            self.cwdTracker.remove(ObjectIdentifier(finished.surface))
             // Last normal window closed: drop the menu bar by returning to
-            // accessory (the float re-upgrades to accessory on its own show).
-            if self?.normalWindows.isEmpty == true {
-                NSApp.setActivationPolicy(.accessory)
-            }
+            // accessory only when neither the float nor Settings is visible.
+            self.downgradeToAccessoryIfAppropriate()
         }
         normalWindows.append(controller)
         controller.show()
@@ -981,6 +1084,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // clear_on_open (R17): the shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
         if config.clearOnOpen {
+            findBar = nil
             if let surface {
                 cwdTracker.remove(ObjectIdentifier(surface))
             }
@@ -990,6 +1094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // invisible contentView content between summons.
             window.contentView = nil
         }
+        downgradeToAccessoryIfAppropriate()
     }
 
     // MARK: - Global hotkey

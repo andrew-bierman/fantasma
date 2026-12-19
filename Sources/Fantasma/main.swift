@@ -7,10 +7,13 @@ let cliArguments = Array(CommandLine.arguments.dropFirst())
 if let exitCode = FantasmaCLI.handle(cliArguments) {
     exit(exitCode)
 } else {
-    let commandOverride = FantasmaCLI.parseCommandFlag(cliArguments)
+    let launchOptions = FantasmaCLI.parseGUILaunchOptions(cliArguments)
     MainActor.assumeIsolated {
         let app = NSApplication.shared
-        let delegate = AppDelegate(commandOverride: commandOverride)
+        let delegate = AppDelegate(
+            commandOverride: launchOptions.command,
+            pinned: launchOptions.pinned
+        )
         app.delegate = delegate
         app.run()
     }
