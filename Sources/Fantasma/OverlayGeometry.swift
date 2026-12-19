@@ -22,18 +22,25 @@ enum OverlayGeometry {
             height: min(height, visibleFrame.height)
         )
 
-        if let x = config.floatX, let y = config.floatY {
-            let origin = NSPoint(
-                x: visibleFrame.minX + CGFloat(x),
-                y: visibleFrame.maxY - CGFloat(y) - size.height
-            )
-            return NSRect(origin: origin, size: size)
+        let rawX: CGFloat
+        if let x = config.floatX {
+            rawX = visibleFrame.minX + CGFloat(x)
+        } else {
+            rawX = visibleFrame.midX - size.width / 2
         }
-        let x = visibleFrame.midX - size.width / 2
-        let y = visibleFrame.maxY - topInset - height
+
+        let rawY: CGFloat
+        if let y = config.floatY {
+            rawY = visibleFrame.maxY - CGFloat(y) - size.height
+        } else {
+            rawY = visibleFrame.maxY - topInset - size.height
+        }
+
+        let maxOriginX = visibleFrame.maxX - size.width
+        let maxOriginY = visibleFrame.maxY - size.height
         return NSRect(
-            x: max(visibleFrame.minX, x),
-            y: max(visibleFrame.minY, y),
+            x: min(max(rawX, visibleFrame.minX), maxOriginX),
+            y: min(max(rawY, visibleFrame.minY), maxOriginY),
             width: size.width,
             height: size.height
         )
