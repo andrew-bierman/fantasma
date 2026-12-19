@@ -39,6 +39,8 @@ final class TerminalSurface: NSObject {
     /// for a hovered link; uses `.set()` instead of AppKit's global push/pop
     /// stack so multiple windows and text fields cannot corrupt each other.
     private var showingLinkCursor = false
+    /// Whether the pointer is currently hovering an openable terminal link.
+    var isHoveringLink: Bool { showingLinkCursor }
 
     private static let termName = "xterm-256color"
 
