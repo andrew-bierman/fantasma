@@ -46,11 +46,25 @@ final class OpenURLGateTests: XCTestCase {
         XCTAssertNil(TerminalSurface.openableURL(from: "https://"))
         XCTAssertNil(TerminalSurface.openableURL(from: "http://"))
         XCTAssertNil(TerminalSurface.openableURL(from: "https:///path-only"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "http:example.com"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://?q=1"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://#frag"))
+    }
+
+    func testIPv6HostPasses() {
+        XCTAssertNotNil(TerminalSurface.openableURL(from: "https://[::1]:8080/"))
     }
 
     func testMailtoRequiresAddress() {
         XCTAssertNil(TerminalSurface.openableURL(from: "mailto:"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto://evil.com/path"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto:/"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto:not-an-address"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto:@example.com"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto:user@"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "mailto:a@b/c"))
         XCTAssertNotNil(TerminalSurface.openableURL(from: "mailto:a@b.com"))
+        XCTAssertNotNil(TerminalSurface.openableURL(from: "mailto:a@b.com?subject=hi"))
     }
 
     // MARK: - Malformed input is dropped
@@ -59,7 +73,37 @@ final class OpenURLGateTests: XCTestCase {
         XCTAssertNil(TerminalSurface.openableURL(from: ""))
         XCTAssertNil(TerminalSurface.openableURL(from: "not a url"))
         XCTAssertNil(TerminalSurface.openableURL(from: "example.com/no-scheme"))
-        // Interior whitespace can never survive URL parsing.
+        // Interior whitespace and control characters must never survive validation.
         XCTAssertNil(TerminalSurface.openableURL(from: "https://exa mple.com"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://example.com/a b"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://example.com/\nfoo"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://example.com/\tfoo"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://example.com/\u{0000}foo"))
+        XCTAssertNil(TerminalSurface.openableURL(from: "https://example.com/\u{007F}foo"))
+    }
+
+    // MARK: - Hover cursor gate
+
+    func testShouldShowLinkCursorRequiresAllowFlagAndOpenableURL() {
+        XCTAssertTrue(TerminalSurface.shouldShowLinkCursor(
+            for: "https://example.com",
+            allowsLinkOpen: true
+        ))
+        XCTAssertFalse(TerminalSurface.shouldShowLinkCursor(
+            for: "https://example.com",
+            allowsLinkOpen: false
+        ))
+        XCTAssertFalse(TerminalSurface.shouldShowLinkCursor(
+            for: "file:///etc/passwd",
+            allowsLinkOpen: true
+        ))
+        XCTAssertFalse(TerminalSurface.shouldShowLinkCursor(
+            for: "mailto://evil.com/path",
+            allowsLinkOpen: true
+        ))
+        XCTAssertFalse(TerminalSurface.shouldShowLinkCursor(
+            for: nil,
+            allowsLinkOpen: true
+        ))
     }
 }
