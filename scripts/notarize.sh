@@ -36,7 +36,12 @@ ditto -c -k --keepParent "$APP" "$ZIP"
 
 echo "Submitting to Apple notary service (this can take a few minutes)..."
 # CI supplies explicit credentials. Locally, notarytool reads the saved profile.
-if [ -n "${APPLE_ID:-}${APPLE_PASSWORD:-}${APPLE_TEAM_ID:-}" ]; then
+if [ -n "${ASC_KEY_PATH:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]; then
+  : "${ASC_KEY_PATH:?Missing ASC API key file path}"
+  : "${ASC_KEY_ID:?Missing ASC API key ID}"
+  : "${ASC_ISSUER_ID:?Missing ASC API issuer ID}"
+  AUTH=(--key "$ASC_KEY_PATH" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+elif [ -n "${APPLE_ID:-}${APPLE_PASSWORD:-}${APPLE_TEAM_ID:-}" ]; then
   : "${APPLE_ID:?Missing Apple Account email}"
   : "${APPLE_PASSWORD:?Missing Apple app-specific password}"
   : "${APPLE_TEAM_ID:?Missing Apple Developer Team ID}"
