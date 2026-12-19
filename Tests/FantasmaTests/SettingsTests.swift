@@ -329,6 +329,53 @@ final class SettingsTests: XCTestCase {
         )
     }
 
+    func testSymlinkedConfigDirectoryWithRelativeParentSymlinkTarget() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dotfilesDir = root.appendingPathComponent("dotfiles/fantasma")
+        let configParent = root.appendingPathComponent("config")
+        try fm.createDirectory(at: dotfilesDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: configParent, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let ghostty = root.appendingPathComponent("missing-ghostty.conf")
+
+        // config/fantasma -> ../dotfiles/fantasma
+        let symlinkedConfigDir = configParent.appendingPathComponent("fantasma")
+        try fm.createSymbolicLink(
+            atPath: symlinkedConfigDir.path,
+            withDestinationPath: "../dotfiles/fantasma"
+        )
+        // dotfiles/fantasma/fantasma.conf -> ../shared/fantasma.conf (dangling initially)
+        let nestedLink = dotfilesDir.appendingPathComponent("fantasma.conf")
+        try fm.createSymbolicLink(
+            atPath: nestedLink.path,
+            withDestinationPath: "../shared/fantasma.conf"
+        )
+
+        let configPath = symlinkedConfigDir.appendingPathComponent("fantasma.conf").path
+        let realTarget = root.appendingPathComponent("dotfiles/shared/fantasma.conf")
+        let wrongLexicalTarget = root.appendingPathComponent("config/shared/fantasma.conf")
+
+        _ = try FantasmaConfigLoader.ensureDefaultFile(path: configPath)
+        XCTAssertTrue(fm.fileExists(atPath: realTarget.path))
+        XCTAssertFalse(fm.fileExists(atPath: wrongLexicalTarget.path))
+        XCTAssertEqual(
+            try String(contentsOf: realTarget, encoding: .utf8),
+            FantasmaConfigLoader.defaultTemplateText()
+        )
+
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "menu_bar_icon": "false"], path: configPath)
+        let linkAttrs = try fm.attributesOfItem(atPath: nestedLink.path)
+        XCTAssertEqual(linkAttrs[.type] as? FileAttributeType, .typeSymbolicLink)
+        XCTAssertFalse(fm.fileExists(atPath: wrongLexicalTarget.path))
+
+        let loaded = FantasmaConfigLoader.loadWithDiagnostics(path: configPath, ghosttyPath: ghostty.path)
+        XCTAssertTrue(loaded.primaryReadable)
+        XCTAssertTrue(loaded.diagnostics.isEmpty, "Unexpected diagnostics: \(loaded.diagnostics)")
+        XCTAssertEqual(loaded.config.theme, "Nord")
+        XCTAssertFalse(loaded.config.menuBarIcon)
+    }
+
     func testSettingsValuesNumericOffsetAndDuplicateModifierEdgeCases() throws {
         let original = SettingsValues(FantasmaConfig())
 

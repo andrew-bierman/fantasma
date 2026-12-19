@@ -320,7 +320,10 @@ enum FantasmaConfigLoader {
             if destination.hasPrefix("/") {
                 current = URL(fileURLWithPath: destination).standardizedFileURL.path
             } else {
-                let parentURL = URL(fileURLWithPath: current).deletingLastPathComponent()
+                let resolvedParent = URL(fileURLWithPath: current)
+                    .deletingLastPathComponent()
+                    .resolvingSymlinksInPath()
+                let parentURL = URL(fileURLWithPath: resolvedParent.path, isDirectory: true)
                 current = URL(fileURLWithPath: destination, relativeTo: parentURL)
                     .standardizedFileURL.path
             }
