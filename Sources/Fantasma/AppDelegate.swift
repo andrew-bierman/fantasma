@@ -670,6 +670,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let edgeResizer = EdgeResizeControllerView(frame: frame)
         edgeResizer.translatesAutoresizingMaskIntoConstraints = false
+        edgeResizer.shouldPassThroughCommandClick = { [weak self, weak edgeResizer] localPoint in
+            guard let self else { return false }
+            if self.surface?.isHoveringLink == true {
+                return true
+            }
+            if let findBar = self.findBar, findBar.isShown, let edgeResizer {
+                let panelRect = edgeResizer.convert(findBar.panel.bounds, from: findBar.panel)
+                if panelRect.contains(localPoint) {
+                    return true
+                }
+            }
+            return false
+        }
         container.addSubview(edgeResizer)
         NSLayoutConstraint.activate([
             edgeResizer.topAnchor.constraint(equalTo: container.topAnchor),
