@@ -60,18 +60,23 @@ CURL_COMMON_ARGS=(
   --retry 3
 )
 
-API_AUTH_ARGS=()
+API_CURL_ARGS=("${CURL_COMMON_ARGS[@]}" --max-time 30)
 TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
 if [ -n "$TOKEN" ]; then
+  case "$TOKEN" in
+    *$'\n'*|*$'\r'*|*'"'*|*'\'*)
+      fail "invalid GitHub token format"
+      ;;
+  esac
   AUTH_CFG="$TMP/curl-auth.cfg"
   (
     umask 077
     printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" > "$AUTH_CFG"
   )
-  API_AUTH_ARGS=(-K "$AUTH_CFG")
+  API_CURL_ARGS+=(-K "$AUTH_CFG")
 fi
 
-curl "${CURL_COMMON_ARGS[@]}" --max-time 30 "${API_AUTH_ARGS[@]}" \
+curl "${API_CURL_ARGS[@]}" \
   -H 'Accept: application/vnd.github+json' \
   -H 'User-Agent: fantasma-installer' \
   "https://api.github.com/repos/$REPO/releases/latest" \
