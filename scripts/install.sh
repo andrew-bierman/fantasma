@@ -14,6 +14,7 @@ if [ -z "${DEST:-}" ]; then
   fi
 fi
 mkdir -p "$DEST" "${HOME}/.local/bin"
+DEST="$(cd "$DEST" && pwd -P)"
 
 APP="$DEST/Fantasma.app"
 CLI="${HOME}/.local/bin/fantasma"
@@ -67,4 +68,4 @@ if [ "${FANTASMA_NO_LAUNCH:-0}" != "1" ]; then
 else
   echo "Installed: $APP"
 fi
-echo "CLI linked: ~/.local/bin/fantasma (+toggle-float, +new-window, +settings, +reload-config, +show-config, +list-themes, +verify-bundle, --help)"
+echo "CLI linked: ~/.local/bin/fantasma (+toggle-float, +new-window, +settings, +reload-config, +show-config, +list-themes, +verify-bundle, +version, --version, --help)"
