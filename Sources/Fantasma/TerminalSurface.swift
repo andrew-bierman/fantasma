@@ -35,9 +35,10 @@ final class TerminalSurface: NSObject {
     /// engine-side settings: false keeps links rendered (that lives in the
     /// engine) but the open path below drops every request.
     private let allowsLinkOpen: Bool
-    /// Whether a pointing-hand cursor is currently pushed on the AppKit
-    /// cursor stack; every push is paired with exactly one pop.
-    private var hoverCursorPushed = false
+    /// Whether this surface currently switched the cursor to a pointing hand
+    /// for a hovered link; uses `.set()` instead of AppKit's global push/pop
+    /// stack so multiple windows and text fields cannot corrupt each other.
+    private var showingLinkCursor = false
 
     private static let termName = "xterm-256color"
 
@@ -129,16 +130,16 @@ final class TerminalSurface: NSObject {
         guard !isTearingDown else { return }
         isTearingDown = true
         shellHasExited = true
-        if hoverCursorPushed {
-            NSCursor.pop()
-            hoverCursorPushed = false
+        if showingLinkCursor {
+            NSCursor.arrow.set()
+            showingLinkCursor = false
         }
         terminalView.controller = nil
     }
 
     /// Resolves a theme by catalog name. Upstream note: the catalog registry
-    /// is empty at runtime in libghostty-spm 3.0.1, so the named lookup only
-    /// works once upstream fixes it; Dracula (our default) resolves via its
+    /// is empty at runtime in libghostty-spm 1.6.20261003, so the named lookup
+    /// only works once upstream fixes it; Dracula (our default) resolves via its
     /// generated static directly.
     private static func resolvedTheme(named name: String) -> TerminalTheme {
         if let fromCatalog = GhosttyThemeCatalog.theme(named: name)?.toTerminalTheme() {
@@ -276,18 +277,17 @@ extension TerminalSurface: TerminalSurfaceOpenURLDelegate {
 
 extension TerminalSurface: TerminalSurfaceHoverLinkDelegate {
     func terminalDidUpdateHoverLink(_ url: String?) {
-        // The engine never touches NSCursor, so this pushed pointing hand
-        // is the only cursor state Fantasma owns on the stack; hover end
-        // (nil) and teardown each pop exactly once. With link_url off the
-        // gate drops opens, so the affordance must not advertise them.
+        // With link_url off the gate drops opens, so the affordance must not
+        // advertise them. Set cursors directly rather than mutating the
+        // process-global NSCursor stack, which other windows and fields share.
         if url != nil, allowsLinkOpen {
-            if !hoverCursorPushed {
-                NSCursor.pointingHand.push()
-                hoverCursorPushed = true
+            if !showingLinkCursor {
+                NSCursor.pointingHand.set()
+                showingLinkCursor = true
             }
-        } else if hoverCursorPushed {
-            NSCursor.pop()
-            hoverCursorPushed = false
+        } else if showingLinkCursor {
+            NSCursor.iBeam.set()
+            showingLinkCursor = false
         }
     }
 }

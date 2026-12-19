@@ -1,3 +1,4 @@
+import AppKit
 import GhosttyTerminal
 
 /// Per-surface font zoom (⌘= / ⌘+ / ⌘− / ⌘0): tracks the signed step away
@@ -25,6 +26,30 @@ final class FontZoom {
             default: return nil
             }
         }
+
+        /// Resolves a keyDown event's character and modifier flags to a zoom
+        /// direction. Requires `.command`, permits `.numericPad` (keypad
+        /// `+`/`-`/`0`/`=`) and `.shift` for increase (`⌘+` on US keyboards),
+        /// and rejects `.option`/`.control` or shifted decrease/reset so
+        /// unrelated bindings pass through untouched.
+        static func from(
+            charactersIgnoringModifiers: String?,
+            modifierFlags: NSEvent.ModifierFlags
+        ) -> Direction? {
+            let flags = modifierFlags
+                .intersection(.deviceIndependentFlagsMask)
+                .subtracting([.function, .numericPad, .capsLock])
+            guard flags.contains(.command) else { return nil }
+            let extra = flags.subtracting(.command)
+            guard extra.isEmpty || extra == .shift else { return nil }
+            guard let direction = Direction(matching: charactersIgnoringModifiers) else {
+                return nil
+            }
+            if extra == .shift, direction != .increase {
+                return nil
+            }
+            return direction
+        }
     }
 
     private static let minFontSize = 4
@@ -44,19 +69,26 @@ final class FontZoom {
     /// surface up yet reports false), so it never drifts from what the
     /// renderer shows.
     func apply(_ direction: Direction, on view: TerminalView) {
+        apply(direction, performAction: { view.performBindingAction($0) })
+    }
+
+    /// Action-injected core of `apply(_:on:)` so unit tests can exercise
+    /// step tracking, bounds clamping, and failed dispatches without a live
+    /// Ghostty surface.
+    func apply(_ direction: Direction, performAction: (String) -> Bool) {
         switch direction {
         case .increase:
             guard zoomedFontSize < FontZoom.maxFontSize else { return }
-            if view.performBindingAction("increase_font_size:1") {
+            if performAction("increase_font_size:1") {
                 step += 1
             }
         case .decrease:
             guard zoomedFontSize > FontZoom.minFontSize else { return }
-            if view.performBindingAction("decrease_font_size:1") {
+            if performAction("decrease_font_size:1") {
                 step -= 1
             }
         case .reset:
-            if view.performBindingAction("reset_font_size") {
+            if performAction("reset_font_size") {
                 step = 0
             }
         }
