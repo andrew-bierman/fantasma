@@ -262,11 +262,11 @@ final class SettingsTests: XCTestCase {
 
         // UTF-8 BOM on line 1 must still match the first key and remain readable.
         let bomPath = directory.appendingPathComponent("bom.conf")
-        try "\u{FEFF}theme = Dracula\nfont_size = 14\n".write(to: bomPath, atomically: true, encoding: .utf8)
+        try Data("\u{FEFF}theme = Dracula\nfont_size = 14\n".utf8).write(to: bomPath)
         try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: bomPath.path)
         XCTAssertEqual(
-            try String(contentsOf: bomPath, encoding: .utf8),
-            "\u{FEFF}theme = Nord\nfont_size = 14\n"
+            try Data(contentsOf: bomPath),
+            Data("\u{FEFF}theme = Nord\nfont_size = 14\n".utf8)
         )
         let bomLoaded = FantasmaConfigLoader.loadWithDiagnostics(path: bomPath.path, ghosttyPath: ghostty.path)
         XCTAssertTrue(bomLoaded.diagnostics.isEmpty)
