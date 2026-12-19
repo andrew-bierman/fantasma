@@ -5,7 +5,11 @@ cd "$ROOT"
 
 APP_NAME="Fantasma"
 APP="$ROOT/$APP_NAME.app"
-VERSION="$(cat "$ROOT/VERSION" 2>/dev/null | tr -d '[:space:]')"
+if [ -f "$ROOT/VERSION" ]; then
+  VERSION="$(tr -d '[:space:]' < "$ROOT/VERSION")"
+else
+  VERSION=""
+fi
 VERSION="${VERSION:-0.0.0}"
 
 # Swift Build generates a resource accessor that searches Contents/Resources.

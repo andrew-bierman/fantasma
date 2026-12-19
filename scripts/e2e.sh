@@ -77,14 +77,21 @@ verify_bundle_and_cli() {
     spctl -a -vv "$APP_PATH" || say_fail "spctl Gatekeeper check failed for $APP_PATH"
   fi
 
-  say_step "Flow 1b: Non-GUI CLI actions (+verify-bundle, +help, +list-themes, +show-config)"
+  say_step "Flow 1b: Non-GUI CLI actions (+verify-bundle, +version, +help, +list-themes, +show-config)"
   "$BIN_PATH" +verify-bundle
-  local help_out config_out
+  local help_out config_out version_out
   help_out="$("$BIN_PATH" --help)"
   grep -q "+toggle-float" <<< "$help_out" || say_fail "--help missing +toggle-float"
   grep -q "+new-window" <<< "$help_out" || say_fail "--help missing +new-window"
 
-  # GhosttyThemeCatalog is empty at runtime in libghostty-spm 3.0.1; verify exit 0.
+  version_out="$("$BIN_PATH" +version)"
+  [[ "$version_out" == "fantasma $expected_version" ]] || \
+    say_fail "+version output ($version_out) != fantasma $expected_version"
+  version_out="$("$BIN_PATH" --version)"
+  [[ "$version_out" == "fantasma $expected_version" ]] || \
+    say_fail "--version output ($version_out) != fantasma $expected_version"
+
+  # GhosttyThemeCatalog is empty at runtime in libghostty-spm 1.6.20261003; verify exit 0.
   "$BIN_PATH" +list-themes >/dev/null
 
   config_out="$("$BIN_PATH" +show-config 2>/dev/null)"
@@ -95,6 +102,10 @@ verify_bundle_and_cli() {
   cli_dir="$(mktemp -d "$SCRATCH_ROOT/fantasma-cli.XXXXXX")"
   register_temp_dir "$cli_dir"
   ln -s "$BIN_PATH" "$cli_dir/fantasma"
+  "$cli_dir/fantasma" +verify-bundle
+  version_out="$("$cli_dir/fantasma" --version)"
+  [[ "$version_out" == "fantasma $expected_version" ]] || \
+    say_fail "symlinked fantasma --version ($version_out) != fantasma $expected_version"
   "$cli_dir/fantasma" +show-config >/dev/null
   "$cli_dir/fantasma" -h >/dev/null
   rm -rf "$cli_dir"
@@ -109,14 +120,14 @@ verify_live_install() {
   fake_home="$(mktemp -d "$SCRATCH_ROOT/fantasma-install-home.XXXXXX")"
   register_temp_dir "$fake_home"
   HOME="$fake_home" DEST="$fake_home/Applications" FANTASMA_NO_LAUNCH=1 \
-    bash -c 'curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash'
+    bash -c 'set -euo pipefail; curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash'
 
   local installed_app="$fake_home/Applications/Fantasma.app"
   [[ -d "$installed_app" ]] || say_fail "Live installer did not install Fantasma.app into $installed_app"
   codesign --verify --deep --strict "$installed_app" || say_fail "Installed app failed codesign"
   spctl -a -vv "$installed_app" || say_fail "Installed app failed spctl"
   [[ -L "$fake_home/.local/bin/fantasma" ]] || say_fail "~/.local/bin/fantasma symlink missing"
-  "$fake_home/.local/bin/fantasma" +verify-bundle
+  "$installed_app/Contents/MacOS/Fantasma" +verify-bundle
 
   if command -v brew >/dev/null 2>&1; then
     say_step "Flow 1d: Homebrew cask metadata check"
@@ -143,6 +154,7 @@ verify_release_integrity() {
   gh release download "$latest_tag" -R andrew-bierman/fantasma -p "$zip_name" -p "$sha_name" -D "$rel_dir"
   (cd "$rel_dir" && shasum -a 256 -c "$sha_name") || say_fail "Release checksum verification failed"
   rm -rf "$rel_dir"
+  python3 "$ROOT/.github/scripts/check-release-drift.py" || say_fail "Release VERSION drift check failed"
 }
 
 verify_bundle_and_cli
@@ -178,18 +190,32 @@ backup_file() {
   local src="$1" name="$2"
   if [[ -L "$src" ]]; then
     cp -pRP "$src" "$BACKUP_DIR/$name.link"
-    [[ -f "$src" ]] && cp -pL "$src" "$BACKUP_DIR/$name.file" || touch "$BACKUP_DIR/$name.absent"
+    if [[ -f "$src" ]]; then
+      cp -pL "$src" "$BACKUP_DIR/$name.file"
+    else
+      touch "$BACKUP_DIR/$name.absent"
+    fi
+    touch "$BACKUP_DIR/$name.ready"
+    # Detach symlink so E2E writes never follow into a user's dotfiles repo.
+    rm -f "$src"
+    if [[ -f "$BACKUP_DIR/$name.file" ]]; then
+      cp -p "$BACKUP_DIR/$name.file" "$src"
+    fi
   elif [[ -f "$src" ]]; then
     cp -p "$src" "$BACKUP_DIR/$name.file"
+    touch "$BACKUP_DIR/$name.ready"
   else
     touch "$BACKUP_DIR/$name.absent"
+    touch "$BACKUP_DIR/$name.ready"
   fi
 }
 
 restore_file() {
   local dst="$1" name="$2"
+  [[ -f "$BACKUP_DIR/$name.ready" ]] || return 0
   rm -f "$dst"
   if [[ -L "$BACKUP_DIR/$name.link" ]]; then
+    mkdir -p "$(dirname "$dst")"
     cp -pRP "$BACKUP_DIR/$name.link" "$dst"
   elif [[ -f "$BACKUP_DIR/$name.file" ]]; then
     mkdir -p "$(dirname "$dst")"
@@ -305,15 +331,17 @@ say_step "Flow 5: Config persistence (hotkey + theme) across relaunch"
 mkdir -p "$(dirname "$CONFIG_PATH")"
 cat > "$CONFIG_PATH" <<CONF
 hotkey = ctrl+option+space
-theme = Dracula
+theme = Solarized Light
 CONF
 pkill -x Fantasma 2>/dev/null || true
 sleep 1
 open "$APP_PATH"
 sleep 1.5
-reloaded_cfg="$("$BIN_PATH" +show-config 2>/dev/null)"
+cfg_stderr="$E2E_WORK_DIR/show-config.stderr"
+reloaded_cfg="$("$BIN_PATH" +show-config 2>"$cfg_stderr")"
+[[ ! -s "$cfg_stderr" ]] || say_fail "+show-config wrote unexpected stderr: $(cat "$cfg_stderr")"
 grep -q "ctrl+option+space" <<< "$reloaded_cfg" || say_fail "Hotkey did not persist across relaunch"
-grep -q "Dracula" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
+grep -q "Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
 
 # --- Flow 6: Update check menu item ---
 say_step "Flow 6: Check for Updates menu item present"

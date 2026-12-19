@@ -6,13 +6,16 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 # macOS runners bill at 10x minutes — keep to one short job, cache the
 # heavy XCFramework, skip GUI-dependent checks (those run locally).
 # The group is namespaced to this workflow: a shared `ci-${{ github.ref }}`
 # string let another workflow's run cancel build-test before it started.
 concurrency:
   group: ci-build-test-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   release-health:
@@ -21,13 +24,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Shell and Python syntax checks
+      - name: Shell, Python, and extras syntax checks
         run: |
-          bash -n install.sh scripts/*.sh .github/scripts/*.sh
+          bash -n install.sh scripts/*.sh .github/scripts/*.sh extras/fantasmasay
           python3 -m py_compile .github/scripts/*.py
+          perl -e 'do "./extras/ghost.cow" or die "do failed: $! $@"; die "missing backslash" unless defined($the_cow) && $the_cow =~ /\\_\//'
 
       - name: Release drift & asset unit tests
+        env:
+          TMPDIR: ${{ runner.temp }}
         run: python3 .github/scripts/check-release-drift.py --self-test
+
+      - name: Offline installer, e2e backup, and extras tests
+        env:
+          TMPDIR: ${{ runner.temp }}
+        run: python3 .github/scripts/test-release-install.py
 
       - name: Release drift & latest asset verification
         env:
