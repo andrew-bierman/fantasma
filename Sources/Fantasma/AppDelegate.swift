@@ -325,13 +325,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// Resolves the running `.app` bundle even when launched via a symlink
+    /// outside the bundle (e.g. `/opt/homebrew/bin/fantasma`).
+    nonisolated static func resolveRunningAppBundle(
+        executablePath: String? = Bundle.main.executablePath ?? CommandLine.arguments.first,
+        bundleURL: URL = Bundle.main.bundleURL
+    ) -> URL? {
+        FantasmaCLI.resolveAppBundleURL(
+            executablePath: executablePath ?? "",
+            bundleURL: bundleURL
+        )
+    }
+
     @objc private func checkForUpdates(_ sender: Any?) {
         guard !updateCheckInFlight else { return }
+        guard let appBundleURL = Self.resolveRunningAppBundle() else {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t check for updates"
+            alert.informativeText = "Updates can only be installed when running Fantasma.app."
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return
+        }
         updateCheckInFlight = true
         let menuItem = sender as? NSMenuItem
         let menuTitle = menuItem?.title
         menuItem?.title = "Checking for Updates…"
-        let current = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
+        let current = Bundle(url: appBundleURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
         Task {
             defer {
                 updateCheckInFlight = false
@@ -350,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     guard alert.runModal() == .alertFirstButtonReturn else { return }
                     installing = true
                     menuItem?.title = "Installing Update…"
-                    try await UpdateInstaller.install(release, replacing: Bundle.main.bundleURL)
+                    try await UpdateInstaller.install(release, replacing: appBundleURL)
                     NSApp.terminate(nil)
                     return
                 case .current:
@@ -782,10 +803,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // first plain attempt fails, once per summon.
             if gate.attemptsLeft <= 4, !lsReopenFired {
                 lsReopenFired = true
-                let bundlePath = Bundle.main.bundlePath
-                if !bundlePath.isEmpty {
+                if let appURL = Self.resolveRunningAppBundle() {
                     fantasmaLog("requesting LS reopen activation")
-                    NSWorkspace.shared.open(URL(fileURLWithPath: bundlePath))
+                    NSWorkspace.shared.open(appURL)
                 }
             }
             let work = DispatchWorkItem { [weak self] in self?.activateAttempt() }

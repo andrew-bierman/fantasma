@@ -193,15 +193,38 @@ final class TerminalSurface: NSObject {
         return ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
     }
 
+    /// Resolves `CFBundleShortVersionString` from the resolved `.app` bundle
+    /// (handling symlinked CLI launches), falling back to `Bundle.main`.
+    nonisolated static func resolvedProgramVersion(
+        executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "",
+        bundleURL: URL = Bundle.main.bundleURL
+    ) -> String? {
+        if let appBundleURL = FantasmaCLI.resolveAppBundleURL(
+            executablePath: executablePath,
+            bundleURL: bundleURL
+        ),
+           let version = Bundle(url: appBundleURL)?.object(
+               forInfoDictionaryKey: "CFBundleShortVersionString"
+           ) as? String,
+           !version.isEmpty {
+            return version
+        }
+        if let version = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString"
+        ) as? String,
+           !version.isEmpty {
+            return version
+        }
+        return nil
+    }
+
     private static func surfaceEnvironment() -> [String: String] {
         var environment = [
             "TERM": termName,
             "COLORTERM": "truecolor",
             "TERM_PROGRAM": "Fantasma",
         ]
-        if let version = Bundle.main.object(
-            forInfoDictionaryKey: "CFBundleShortVersionString"
-        ) as? String, !version.isEmpty {
+        if let version = Self.resolvedProgramVersion() {
             environment["TERM_PROGRAM_VERSION"] = version
         }
         if ProcessInfo.processInfo.environment["LANG"] == nil {
