@@ -71,19 +71,20 @@ if [ -n "$TOKEN" ]; then
   API_AUTH_ARGS=(-K "$AUTH_CFG")
 fi
 
-RELEASE_JSON="$(
-  curl "${CURL_COMMON_ARGS[@]}" --max-time 30 "${API_AUTH_ARGS[@]}" \
-    -H 'Accept: application/vnd.github+json' \
-    -H 'User-Agent: fantasma-installer' \
-    "https://api.github.com/repos/$REPO/releases/latest"
-)" || fail "could not fetch latest release metadata"
+curl "${CURL_COMMON_ARGS[@]}" --max-time 30 "${API_AUTH_ARGS[@]}" \
+  -H 'Accept: application/vnd.github+json' \
+  -H 'User-Agent: fantasma-installer' \
+  "https://api.github.com/repos/$REPO/releases/latest" \
+  -o "$TMP/release.json" \
+  || fail "could not fetch latest release metadata"
 
-ASSET_INFO="$(printf '%s' "$RELEASE_JSON" | REPO="$REPO" python3 - <<'PYEOF'
+ASSET_INFO="$(REPO="$REPO" python3 - "$TMP/release.json" <<'PYEOF'
 import json, os, re, sys
 
 repo = os.environ["REPO"]
 try:
-    data = json.load(sys.stdin)
+    with open(sys.argv[1], "r", encoding="utf-8") as fh:
+        data = json.load(fh)
 except Exception as exc:
     print(f"fantasma install failed: invalid release metadata JSON ({exc})", file=sys.stderr)
     sys.exit(1)
