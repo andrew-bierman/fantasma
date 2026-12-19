@@ -237,3 +237,35 @@ Automated tests (command and result):
 macOS build-test CI (URL, status, bundle assembly):
 PR URL and merge state:
 ```
+
+
+## Automated QA walkthrough (`scripts/e2e.sh`)
+
+For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) QA walkthrough:
+
+- **CI / headless bundle & CLI check (no Accessibility needed):**
+
+  ```bash
+  scripts/e2e.sh --bundle-only
+  ```
+
+  Verifies `Fantasma.app` bundle structure, `CFBundleShortVersionString == VERSION`, `codesign --verify --deep --strict`, `+verify-bundle`, `--help`, `+list-themes`, `+show-config`, and symlinked CLI invocation.
+
+- **Mac mini / local GUI walkthrough (requires Accessibility permission):**
+
+  ```bash
+  FANTASMA_APP="$PWD/Fantasma.app" scripts/e2e.sh
+  ```
+
+  Automatically backs up and restores `fantasma.conf` and `state.toml` on exit, then exercises:
+  1. Single-process launch and menu bar item presence.
+  2. 10x summon/dismiss toggle loop without leaking windows.
+  3. Real PTY input/output (`echo fantasma-e2e`) and `LastWorkingDirectory` preservation across dismiss/re-summon.
+  4. Tiled normal windows (`+new-window`), Find bar (`Cmd+F`), and font zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`).
+  5. Config persistence (`hotkey` + `theme`) across relaunch.
+  6. `Check for Updates...` menu item presence.
+
+- **Optional live distribution flags (Mac mini / clean macOS user):**
+  - `--require-notarized`: enforce `spctl -a -vv` Gatekeeper acceptance on a signed/notarized candidate.
+  - `--install-live`: test the README `install.sh` one-liner in an isolated `HOME` plus `brew info --cask andrew-bierman/tap/fantasma`.
+  - `--release-integrity`: verify the latest GitHub release `.zip` and `.sha256` checksum.
