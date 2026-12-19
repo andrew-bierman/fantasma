@@ -15,6 +15,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  release-health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Release drift & asset unit tests
+        run: python3 .github/scripts/check-release-drift.py --self-test
+
+      - name: Release drift & latest asset verification
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: python3 .github/scripts/check-release-drift.py --verify-checksum
+
   build-test:
     runs-on: macos-latest
     timeout-minutes: 20
@@ -25,6 +40,12 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: python3 .github/scripts/test-release-install.py
+
+      - name: Live installer E2E
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: bash .github/scripts/test-live-installer.sh
 
       - name: Cache SwiftPM + XCFramework
         uses: actions/cache@v4

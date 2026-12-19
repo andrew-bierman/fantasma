@@ -135,3 +135,24 @@ jobs:
             "Fantasma-$VERSION-arm64.zip.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Fantasma $tag" --generate-notes
+
+      - name: Verify published release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.notarize.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          verify_dir="$RUNNER_TEMP/verify-release"
+          mkdir -p "$verify_dir"
+          gh release download "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --dir "$verify_dir" \
+            --pattern "Fantasma-$VERSION-arm64.zip" \
+            --pattern "Fantasma-$VERSION-arm64.zip.sha256"
+          cd "$verify_dir"
+          if command -v shasum >/dev/null; then
+            shasum -a 256 -c "Fantasma-$VERSION-arm64.zip.sha256"
+          else
+            sha256sum -c "Fantasma-$VERSION-arm64.zip.sha256"
+          fi
