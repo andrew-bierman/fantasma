@@ -762,7 +762,7 @@ enum FantasmaConfigLoader {
             config.menuBarIcon = menuBarIcon
         }
         if let hotkey = values["hotkey"] {
-            let trimmed = hotkey.trimmingCharacters(in: .whitespaces)
+            let trimmed = hotkey.trimmingCharacters(in: .whitespacesAndNewlines)
             if case .hotkey = HotkeyParser.parse(trimmed) {
                 config.hotkey = trimmed
             } else {

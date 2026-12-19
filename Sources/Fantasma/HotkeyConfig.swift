@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import Foundation
 
 /// A parsed global hotkey: a Carbon virtual key code plus modifier flags,
 /// the shape `RegisterEventHotKey` consumes.
@@ -25,8 +26,9 @@ enum HotkeyParser {
     /// (a modifierless global key would swallow that keystroke in every
     /// app). Anything unrecognized yields `.invalid`.
     static func parse(_ raw: String) -> HotkeyParseResult {
-        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .disabled }
+        guard !trimmed.contains(where: \.isNewline) else { return .invalid(trimmed) }
         var modifiers: UInt32 = 0
         var tokens = trimmed.lowercased()
             .split(separator: "+", omittingEmptySubsequences: false)
@@ -35,7 +37,9 @@ enum HotkeyParser {
             return .invalid(trimmed)
         }
         for token in tokens {
-            guard let flag = modifier(token) else { return .invalid(trimmed) }
+            guard let flag = modifier(token), modifiers & flag == 0 else {
+                return .invalid(trimmed)
+            }
             modifiers |= flag
         }
         guard modifiers != 0, let keyCode = keyCode(for: keyToken) else {

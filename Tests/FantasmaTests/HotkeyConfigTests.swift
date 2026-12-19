@@ -130,6 +130,28 @@ final class HotkeyConfigTests: XCTestCase {
         XCTAssertEqual(parse("cmd+"), .invalid("cmd+"))
     }
 
+    func testSurroundingNewlinesTrimAndEmbeddedNewlinesAreInvalid() {
+        XCTAssertEqual(parse("\n\t \r\n"), .disabled)
+        XCTAssertEqual(
+            parse("  cmd+grave\r\n"),
+            .hotkey(HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Grave)))
+        )
+        XCTAssertEqual(parse("cmd+\ngrave"), .invalid("cmd+\ngrave"))
+        XCTAssertEqual(
+            parse("cmd+grave\nmenu_bar_icon = false"),
+            .invalid("cmd+grave\nmenu_bar_icon = false")
+        )
+    }
+
+    func testDuplicateModifiersAreInvalid() {
+        XCTAssertEqual(parse("cmd+cmd+grave"), .invalid("cmd+cmd+grave"))
+        XCTAssertEqual(parse("cmd+command+grave"), .invalid("cmd+command+grave"))
+        XCTAssertEqual(parse("alt+opt+e"), .invalid("alt+opt+e"))
+        XCTAssertEqual(parse("opt+option+e"), .invalid("opt+option+e"))
+        XCTAssertEqual(parse("ctrl+control+space"), .invalid("ctrl+control+space"))
+        XCTAssertEqual(parse("shift+SHIFT+a"), .invalid("shift+SHIFT+a"))
+    }
+
     func testConfigDefaultIsDisabled() {
         XCTAssertEqual(FantasmaConfig().hotkey, "")
     }
