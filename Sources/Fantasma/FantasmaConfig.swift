@@ -178,6 +178,7 @@ enum FantasmaConfigLoader {
                   key.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
             else { continue }
             let value = sanitizeSettingValue(rawValue)
+            let formattedValue = formatSettingValue(value)
             let matches = lines.indices.filter { index in
                 let line = lines[index].trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
@@ -189,14 +190,14 @@ enum FantasmaConfigLoader {
                 // Update the winning assignment in place and drop earlier active
                 // duplicates (including dash/snake aliases) while preserving line endings.
                 let ending = lines[last].hasSuffix("\r") ? "\r" : ""
-                lines[last] = "\(key) = \(value)\(ending)"
+                lines[last] = "\(key) = \(formattedValue)\(ending)"
                 for index in matches.dropLast().reversed() {
                     lines.remove(at: index)
                 }
             } else {
                 let ending = text.contains("\r\n") ? "\r" : ""
                 if lines.last != "" { lines.append("") }
-                lines.insert("\(key) = \(value)\(ending)", at: lines.count - 1)
+                lines.insert("\(key) = \(formattedValue)\(ending)", at: lines.count - 1)
             }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -374,13 +375,8 @@ enum FantasmaConfigLoader {
                 continue
             }
             let key = keyNormalize(line[..<separator].trimmingCharacters(in: .whitespaces))
-            var value = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
-            // Strip one layer of wrapping quotes (ghostty allows quoted values).
-            if value.count >= 2,
-               (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
-               (value.hasPrefix("'") && value.hasSuffix("'")) {
-                value = String(value.dropFirst().dropLast())
-            }
+            let rawValue = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+            let value = unquote(rawValue).trimmingCharacters(in: .whitespaces)
             if key.isEmpty {
                 if validateFantasmaKeys {
                     diagnostics.append(ConfigDiagnostic(
@@ -430,6 +426,62 @@ enum FantasmaConfigLoader {
             values[key] = value
         }
         return diagnostics
+    }
+
+    /// Unwraps a single outer double-quoted or single-quoted string.
+    /// Multi-quoted expressions like `"/path/a" "/path/b"` or `'/a' '/b'`
+    /// are returned verbatim so shell command arguments stay intact.
+    private static func unquote(_ raw: String) -> String {
+        guard raw.count >= 2 else { return raw }
+        if raw.first == "\"", raw.last == "\"" {
+            var result = ""
+            var index = raw.index(after: raw.startIndex)
+            let lastIndex = raw.index(before: raw.endIndex)
+            while index < lastIndex {
+                let ch = raw[index]
+                if ch == "\\" {
+                    let next = raw.index(after: index)
+                    guard next < lastIndex else {
+                        return raw
+                    }
+                    let escaped = raw[next]
+                    if escaped == "\"" || escaped == "\\" {
+                        result.append(escaped)
+                    } else {
+                        result.append("\\")
+                        result.append(escaped)
+                    }
+                    index = raw.index(after: next)
+                } else if ch == "\"" {
+                    return raw
+                } else {
+                    result.append(ch)
+                    index = raw.index(after: index)
+                }
+            }
+            return result
+        }
+        if raw.first == "'", raw.last == "'" {
+            let inner = raw.dropFirst().dropLast()
+            if !inner.contains("'") {
+                return String(inner)
+            }
+        }
+        return raw
+    }
+
+    /// Quotes and escapes a setting value when it would otherwise be altered
+    /// by unquoting or whitespace trimming on reload, keeping plain values
+    /// unquoted for human-readable config files.
+    private static func formatSettingValue(_ value: String) -> String {
+        guard let first = value.first, let last = value.last else { return value }
+        let needsQuotes = first == "\"" || first == "'" || last == "\"" || last == "'"
+            || first.isWhitespace || last.isWhitespace
+        guard needsQuotes else { return value }
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
     }
 
     /// Fantasma keys are already snake_case; Ghostty keys are dash-case and

@@ -440,6 +440,55 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(result.config.command, "rex-attach --session fantasma")
     }
 
+    func testUnquotingPreservesMultiQuotedCommandsAndUnescapesSingleStrings() {
+        let doubleMulti = writeTemp(#"command = "/path/a" "/path/b""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: doubleMulti, ghosttyPath: missingPath()).command,
+            #""/path/a" "/path/b""#
+        )
+
+        let singleMulti = writeTemp("command = '/path/a' '/path/b'\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: singleMulti, ghosttyPath: missingPath()).command,
+            "'/path/a' '/path/b'"
+        )
+
+        let escapedSingle = writeTemp(#"command = "\"/Users/me/My Scripts/start.sh\"""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: escapedSingle, ghosttyPath: missingPath()).command,
+            #""/Users/me/My Scripts/start.sh""#
+        )
+
+        let escapedBackslash = writeTemp(#"command = "C:\\Program Files\\shell.exe""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: escapedBackslash, ghosttyPath: missingPath()).command,
+            #"C:\Program Files\shell.exe"#
+        )
+
+        let unclosedEscapedEnd = writeTemp(#"command = "foo\""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: unclosedEscapedEnd, ghosttyPath: missingPath()).command,
+            #""foo\""#
+        )
+    }
+
+    func testWhitespaceOnlyAndPaddedQuotedValuesAreTrimmedAfterUnquoting() {
+        let path = writeTemp("""
+        theme = "   "
+        font_size = " 14 "
+        clear_on_open = " false "
+        hotkey = "   "
+        """)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
+        XCTAssertEqual(result.config.theme, "Dracula")
+        XCTAssertEqual(result.config.fontSize, 14)
+        XCTAssertEqual(result.config.clearOnOpen, false)
+        XCTAssertEqual(result.config.hotkey, "")
+        XCTAssertEqual(result.diagnostics.count, 1)
+        XCTAssertEqual(result.diagnostics.first?.kind, .emptyValue)
+        XCTAssertEqual(result.diagnostics.first?.key, "theme")
+    }
+
     @MainActor
     func testSurfaceCommandWrapsCustomCommandInLoginShell() {
         XCTAssertEqual(
