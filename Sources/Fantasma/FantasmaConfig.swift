@@ -181,7 +181,9 @@ enum FantasmaConfigLoader {
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             text = ""
         }
-        var lines = (text as NSString).components(separatedBy: "\n")
+        let (body, hasBOM) = strippingUTF8BOM(text)
+        var lines = splitLinesPreservingEndings(body)
+        let defaultEnding = lines.first(where: { !$0.ending.isEmpty })?.ending ?? "\n"
         for (rawKey, rawValue) in changes.sorted(by: { $0.key < $1.key }) {
             guard !rawKey.contains(where: \.isNewline) else { continue }
             let key = keyNormalize(rawKey.trimmingCharacters(in: .whitespaces))
@@ -193,7 +195,7 @@ enum FantasmaConfigLoader {
             let value = sanitizeSettingValue(rawValue)
             let formattedValue = formatSettingValue(value)
             let matches = lines.indices.filter { index in
-                let line = lines[index].trimmingCharacters(in: .whitespaces)
+                let line = lines[index].content.trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
                 return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == key
             }
@@ -202,19 +204,20 @@ enum FantasmaConfigLoader {
             } else if let last = matches.last {
                 // Update the winning assignment in place and drop earlier active
                 // duplicates (including dash/snake aliases) while preserving line endings.
-                let ending = lines[last].hasSuffix("\r") ? "\r" : ""
-                lines[last] = "\(key) = \(formattedValue)\(ending)"
+                lines[last].content = "\(key) = \(formattedValue)"
                 for index in matches.dropLast().reversed() {
                     lines.remove(at: index)
                 }
             } else {
-                let ending = text.contains("\r\n") ? "\r" : ""
-                if lines.last != "" { lines.append("") }
-                lines.insert("\(key) = \(formattedValue)\(ending)", at: lines.count - 1)
+                if let lastIndex = lines.indices.last, lines[lastIndex].ending.isEmpty {
+                    lines[lastIndex].ending = defaultEnding
+                }
+                lines.append(ConfigFileLine(content: "\(key) = \(formattedValue)", ending: defaultEnding))
             }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        let rendered = (hasBOM ? "\u{FEFF}" : "") + lines.map { $0.content + $0.ending }.joined()
+        try rendered.write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// Load plus a primary-config readability signal. `primaryReadable` is
@@ -372,7 +375,8 @@ enum FantasmaConfigLoader {
     ) -> (diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         var diagnostics: [ConfigDiagnostic] = []
         var lastHotkeyInvalid = false
-        let rawLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        let (body, _) = strippingUTF8BOM(text)
+        let rawLines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for (index, rawLine) in rawLines.enumerated() {
             let lineNumber = index + 1
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -451,6 +455,52 @@ enum FantasmaConfigLoader {
             values[key] = value
         }
         return (diagnostics, lastHotkeyInvalid)
+    }
+
+    private struct ConfigFileLine {
+        var content: String
+        var ending: String
+    }
+
+    private static func strippingUTF8BOM(_ text: String) -> (body: String, hasBOM: Bool) {
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            return (String(text.unicodeScalars.dropFirst()), true)
+        }
+        return (text, false)
+    }
+
+    private static func splitLinesPreservingEndings(_ text: String) -> [ConfigFileLine] {
+        guard !text.isEmpty else { return [] }
+        var result: [ConfigFileLine] = []
+        let scalars = text.unicodeScalars
+        var lineStart = scalars.startIndex
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if scalar == "\r" {
+                let content = String(scalars[lineStart..<index])
+                let next = scalars.index(after: index)
+                if next < scalars.endIndex && scalars[next] == "\n" {
+                    result.append(ConfigFileLine(content: content, ending: "\r\n"))
+                    index = scalars.index(after: next)
+                } else {
+                    result.append(ConfigFileLine(content: content, ending: "\r"))
+                    index = next
+                }
+                lineStart = index
+            } else if scalar == "\n" {
+                let content = String(scalars[lineStart..<index])
+                result.append(ConfigFileLine(content: content, ending: "\n"))
+                index = scalars.index(after: index)
+                lineStart = index
+            } else {
+                index = scalars.index(after: index)
+            }
+        }
+        if lineStart < scalars.endIndex {
+            result.append(ConfigFileLine(content: String(scalars[lineStart..<scalars.endIndex]), ending: ""))
+        }
+        return result
     }
 
     /// Unwraps a single outer double-quoted or single-quoted string.
