@@ -105,6 +105,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: NSApplication.didResignActiveNotification,
             object: nil
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(screenParametersDidChange(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
 
         // A borderless window has no menu bar to carry key equivalents
         // (KTD6); normal windows need the same treatment for Cmd+W.
@@ -719,15 +725,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var preOneShotFrame: NSRect?
 
+    @objc private func screenParametersDidChange(_ notification: Notification) {
+        guard let window, window.isVisible else { return }
+        clampFloatToVisibleScreens()
+    }
+
+    private func clampFloatToVisibleScreens() {
+        guard let window else { return }
+        let visibleFrames = NSScreen.screens.map(\.visibleFrame)
+        guard let preferred = NSScreen.main?.visibleFrame
+            ?? window.screen?.visibleFrame
+            ?? visibleFrames.first else { return }
+        let clamped = OverlayGeometry.clampedFrame(
+            window.frame,
+            visibleFrames: visibleFrames,
+            preferredVisibleFrame: preferred
+        )
+        if clamped != window.frame {
+            window.setFrame(clamped, display: window.isVisible)
+        }
+    }
+
     /// Best-effort snapshot of the float's current frame into the state
     /// file. Called on hide, live-resize end, and quit; a failed write is
-    /// logged, never fatal.
+    /// logged, never fatal. Skips persisting if the window is orphaned
+    /// off-screen (`window.screen == nil`).
     private func persistFloatFrame() {
         guard config.rememberFrame, preOneShotFrame == nil, let window else { return }
-        let visibleFrame = window.screen?.visibleFrame
-            ?? NSScreen.main?.visibleFrame
-            ?? NSScreen.screens.first?.visibleFrame
-            ?? window.frame
+        guard let visibleFrame = window.screen?.visibleFrame else { return }
         let state = FloatFrameState.from(frame: window.frame, visibleFrame: visibleFrame)
         do {
             try state.store(path: FloatFrameState.defaultPath())
@@ -758,6 +783,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let oneShotFrame {
             applyOneShotFrame(oneShotFrame)
         }
+        clampFloatToVisibleScreens()
         // Present the window in this pass. Building the surface (SPM config
         // parse ×2 + PTY + login shell fork) blocks the main thread for
         // ~100–200 ms; making the window key first puts the rounded float
@@ -785,22 +811,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Delivered via `.fantasmaToggleFloat` `userInfo`; wins over config and
     /// persisted state for a single summon without overwriting `state.toml`.
     private func applyOneShotFrame(_ oneShot: FloatFrameState) {
-        guard let window, let visible = NSScreen.main?.visibleFrame else { return }
+        guard let window,
+              let visible = NSScreen.main?.visibleFrame
+                  ?? window.screen?.visibleFrame
+                  ?? NSScreen.screens.first?.visibleFrame else { return }
         if preOneShotFrame == nil {
             preOneShotFrame = window.frame
         }
-        var size = window.frame.size
-        if let width = oneShot.width { size.width = CGFloat(width) }
-        if let height = oneShot.height { size.height = CGFloat(height) }
-        size.width = min(max(size.width, OverlayGeometry.minimumSize.width), visible.width)
-        size.height = min(max(size.height, OverlayGeometry.minimumSize.height), visible.height)
-        var origin = window.frame.origin
-        if let x = oneShot.x { origin.x = visible.minX + CGFloat(x) }
-        if let y = oneShot.y { origin.y = visible.maxY - CGFloat(y) - size.height }
-        origin.x = min(max(origin.x, visible.minX), visible.maxX - size.width)
-        origin.y = min(max(origin.y, visible.minY), visible.maxY - size.height)
-        window.setFrame(NSRect(origin: origin, size: size), display: false)
-        fantasmaLog("one-shot frame: \(Int(size.width))x\(Int(size.height)) @ \(Int(origin.x)),\(Int(origin.y))")
+        let target = OverlayGeometry.oneShotFrame(
+            current: window.frame,
+            override: oneShot,
+            visibleFrame: visible
+        )
+        window.setFrame(target, display: false)
+        fantasmaLog("one-shot frame: \(Int(target.width))x\(Int(target.height)) @ \(Int(target.minX)),\(Int(target.minY))")
     }
 
     /// Fight for focus until it actually sticks, instead of assuming a fixed
