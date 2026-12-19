@@ -79,13 +79,13 @@ verify_bundle_and_cli() {
   "$BIN_PATH" +list-themes >/dev/null
 
   config_out="$("$BIN_PATH" +show-config 2>/dev/null)"
-  grep -q "hotkey" <<< "$config_out" || say_fail "+show-config missing hotkey"
+  grep -q "^theme = " <<< "$config_out" || say_fail "+show-config missing theme"
 
   # Verify symlinked CLI invocation (mirrors ~/.local/bin/fantasma)
   local cli_dir
   cli_dir="$(mktemp -d "$SCRATCH_ROOT/fantasma-cli.XXXXXX")"
   ln -s "$BIN_PATH" "$cli_dir/fantasma"
-  "$cli_dir/fantasma" +verify-bundle
+  "$cli_dir/fantasma" +show-config >/dev/null
   "$cli_dir/fantasma" -h >/dev/null
   rm -rf "$cli_dir"
 }
