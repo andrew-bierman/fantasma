@@ -22,11 +22,12 @@ if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
   fail "tag v$VERSION already exists — tags are immutable, bump VERSION instead"
 fi
 
-PLIST_VERSION="$($ROOT/Fantasma.app/Contents/Info.plist \
-  >/dev/null 2>&1 && /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
-  "$ROOT/Fantasma.app/Contents/Info.plist" 2>/dev/null || echo missing)"
-if [ "$PLIST_VERSION" != "missing" ] && [ "$PLIST_VERSION" != "$VERSION" ]; then
-  fail "bundle plist version ($PLIST_VERSION) != VERSION ($VERSION)"
+if [ -f "$ROOT/Fantasma.app/Contents/Info.plist" ]; then
+  PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
+    "$ROOT/Fantasma.app/Contents/Info.plist" 2>/dev/null || echo missing)"
+  if [ "$PLIST_VERSION" != "missing" ] && [ "$PLIST_VERSION" != "$VERSION" ]; then
+    fail "bundle plist version ($PLIST_VERSION) != VERSION ($VERSION)"
+  fi
 fi
 
 echo "release-check OK: v$VERSION from main @ $(git rev-parse --short HEAD)"

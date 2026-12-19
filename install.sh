@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fantasma installer: fetches the latest release and installs it.
-# Usage: curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | sh
+# Usage: curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash
 set -euo pipefail
 
 REPO="andrew-bierman/fantasma"
@@ -17,14 +17,14 @@ fail() { echo "fantasma install failed: $*" >&2; exit 1; }
 [ "$(uname -m)" = "arm64" ] || fail "Apple silicon (arm64) only"
 
 command -v python3 >/dev/null || fail "python3 required to resolve the latest release"
-ASSET_INFO="$(python3 - <<'PYEOF'
+ASSET_INFO="$(REPO="$REPO" python3 - <<'PYEOF'
 import json, os, urllib.request
 headers = {"Accept": "application/vnd.github+json"}
 token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
 if token:
     headers["Authorization"] = f"Bearer {token}"
 req = urllib.request.Request(
-    "https://api.github.com/repos/andrew-bierman/fantasma/releases/latest",
+    f"https://api.github.com/repos/{os.environ['REPO']}/releases/latest",
     headers=headers,
 )
 with urllib.request.urlopen(req) as r:
@@ -86,7 +86,11 @@ else
 fi
 [ "$ACTUAL_SHA" = "$EXPECTED_SHA" ] || fail "checksum mismatch"
 
-unzip -q "$TMP/fantasma.zip" -d "$TMP" || fail "archive extraction failed"
+if command -v ditto >/dev/null 2>&1; then
+  ditto -x -k "$TMP/fantasma.zip" "$TMP" || fail "archive extraction failed"
+else
+  unzip -q "$TMP/fantasma.zip" -d "$TMP" || fail "archive extraction failed"
+fi
 
 # Find the app in the archive.
 APP_SRC=""
@@ -111,11 +115,13 @@ APP_PUBLISHED=1
 python3 -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' \
   "$CLI_STAGE/fantasma" "$CLI" || fail "could not replace CLI link"
 COMMITTED=1
-if [ "$DEST" != "${HOME}/Applications" ] && { [ -e "${HOME}/Applications/Fantasma.app" ] || [ -L "${HOME}/Applications/Fantasma.app" ]; }; then
+if [ "$DEST" = "/Applications" ] && { [ -e "${HOME}/Applications/Fantasma.app" ] || [ -L "${HOME}/Applications/Fantasma.app" ]; }; then
   rm -rf "${HOME}/Applications/Fantasma.app"
 fi
 
-open "$APP"
+if [ "${FANTASMA_NO_LAUNCH:-0}" != "1" ]; then
+  open "$APP"
+fi
 echo "Installed: $DEST/Fantasma.app"
-echo "CLI:       ~/.local/bin/fantasma (+toggle-float, +new-window, +show-config, +list-themes)"
+echo "CLI:       ~/.local/bin/fantasma (+toggle-float, +new-window, +settings, +reload-config, +show-config, +list-themes, +verify-bundle, --help)"
 echo "Config:    ~/.config/fantasma/fantasma.conf"
