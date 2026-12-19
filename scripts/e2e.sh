@@ -195,6 +195,7 @@ backup_file() {
     else
       touch "$BACKUP_DIR/$name.absent"
     fi
+    touch "$BACKUP_DIR/$name.ready"
     # Detach symlink so E2E writes never follow into a user's dotfiles repo.
     rm -f "$src"
     if [[ -f "$BACKUP_DIR/$name.file" ]]; then
@@ -202,13 +203,16 @@ backup_file() {
     fi
   elif [[ -f "$src" ]]; then
     cp -p "$src" "$BACKUP_DIR/$name.file"
+    touch "$BACKUP_DIR/$name.ready"
   else
     touch "$BACKUP_DIR/$name.absent"
+    touch "$BACKUP_DIR/$name.ready"
   fi
 }
 
 restore_file() {
   local dst="$1" name="$2"
+  [[ -f "$BACKUP_DIR/$name.ready" ]] || return 0
   rm -f "$dst"
   if [[ -L "$BACKUP_DIR/$name.link" ]]; then
     mkdir -p "$(dirname "$dst")"
@@ -222,10 +226,8 @@ restore_file() {
 cleanup() {
   pkill -x Fantasma 2>/dev/null || true
   sleep 0.5
-  if [[ -f "$BACKUP_DIR/ready" ]]; then
-    restore_file "$CONFIG_PATH" "fantasma.conf"
-    restore_file "$STATE_PATH" "state.toml"
-  fi
+  restore_file "$CONFIG_PATH" "fantasma.conf"
+  restore_file "$STATE_PATH" "state.toml"
   rm -rf "$BACKUP_DIR" "$E2E_WORK_DIR"
   cleanup_temp_dirs
 }
@@ -233,7 +235,6 @@ trap cleanup EXIT
 
 backup_file "$CONFIG_PATH" "fantasma.conf"
 backup_file "$STATE_PATH" "state.toml"
-touch "$BACKUP_DIR/ready"
 pkill -x Fantasma 2>/dev/null || true
 sleep 1
 
