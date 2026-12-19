@@ -12,10 +12,36 @@ enum UpdateInstaller {
 
     @MainActor
     static func install(_ release: UpdateRelease, replacing app: URL) async throws {
+        try await performInstall(
+            release,
+            replacing: app,
+            stage: { release, app in
+                try await Task.detached(priority: .userInitiated) {
+                    try await UpdateInstaller.stage(release, beside: app)
+                }.value
+            },
+            swap: UpdateInstaller.swap,
+            launch: { app in
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.createsNewApplicationInstance = true
+                let launched = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
+                guard launched.processIdentifier != getpid(), !launched.isTerminated else {
+                    throw Failure("Fantasma couldn’t start a new instance.")
+                }
+            }
+        )
+    }
+
+    @MainActor
+    static func performInstall(
+        _ release: UpdateRelease,
+        replacing app: URL,
+        stage: @MainActor (UpdateRelease, URL) async throws -> URL,
+        swap: (URL, URL) throws -> Void,
+        launch: @MainActor (URL) async throws -> Void
+    ) async throws {
         try validateAppBundle(app)
-        let staged = try await Task.detached(priority: .userInitiated) {
-            try await stage(release, beside: app)
-        }.value
+        let staged = try await stage(release, app)
         let folder = staged.deletingLastPathComponent().deletingLastPathComponent()
         var retainBackup = false
         defer {
@@ -26,12 +52,7 @@ enum UpdateInstaller {
         try validateAppBundle(staged)
         try swap(app, staged)
         do {
-            let configuration = NSWorkspace.OpenConfiguration()
-            configuration.createsNewApplicationInstance = true
-            let launched = try await NSWorkspace.shared.openApplication(at: app, configuration: configuration)
-            guard launched.processIdentifier != getpid(), !launched.isTerminated else {
-                throw Failure("Fantasma couldn’t start a new instance.")
-            }
+            try await launch(app)
         } catch {
             do {
                 try swap(app, staged)
