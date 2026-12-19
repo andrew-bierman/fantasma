@@ -39,7 +39,13 @@ final class FantasmaConfigTests: XCTestCase {
             floatX: nil,
             floatY: nil,
             normalTitleBar: true,
-            linkUrl: true
+            menuBarIcon: true,
+            hotkey: "",
+            themeLight: nil,
+            themeDark: nil,
+            linkUrl: true,
+            rememberFrame: true,
+            command: nil
         ))
     }
 

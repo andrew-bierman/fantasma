@@ -328,4 +328,71 @@ final class SettingsTests: XCTestCase {
             try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: loopA.path)
         )
     }
+
+    func testSettingsValuesNumericOffsetAndDuplicateModifierEdgeCases() throws {
+        let original = SettingsValues(FantasmaConfig())
+
+        // Integer overflow is rejected on geometry and offsets.
+        var overflowWidth = original
+        overflowWidth.width = "99999999999999999999999999"
+        XCTAssertThrowsError(try overflowWidth.changes(from: original))
+
+        var overflowOffsets = original
+        overflowOffsets.x = "99999999999999999999999999"
+        overflowOffsets.y = "10"
+        XCTAssertThrowsError(try overflowOffsets.changes(from: original))
+
+        // Decimals are rejected.
+        var decimalHeight = original
+        decimalHeight.height = "360.5"
+        XCTAssertThrowsError(try decimalHeight.changes(from: original))
+
+        var decimalOffsets = original
+        decimalOffsets.x = "12.5"
+        decimalOffsets.y = "20"
+        XCTAssertThrowsError(try decimalOffsets.changes(from: original))
+
+        // Negative width/height are rejected, while negative offsets are valid (multi-display).
+        var negativeWidth = original
+        negativeWidth.width = "-400"
+        XCTAssertThrowsError(try negativeWidth.changes(from: original))
+
+        var negativeHeight = original
+        negativeHeight.height = "-200"
+        XCTAssertThrowsError(try negativeHeight.changes(from: original))
+
+        var negativeOffsets = original
+        negativeOffsets.x = "-120"
+        negativeOffsets.y = "-40"
+        XCTAssertEqual(
+            try negativeOffsets.changes(from: original),
+            ["float_x": "-120", "float_y": "-40"]
+        )
+
+        // Partial offsets (either side blank or whitespace-only) are rejected.
+        var yOnly = original
+        yOnly.y = "50"
+        XCTAssertThrowsError(try yOnly.changes(from: original))
+
+        var whitespaceX = original
+        whitespaceX.x = "   "
+        whitespaceX.y = "50"
+        XCTAssertThrowsError(try whitespaceX.changes(from: original))
+
+        var withOffsets = FantasmaConfig()
+        withOffsets.floatX = 100
+        withOffsets.floatY = 200
+        let offsetOriginal = SettingsValues(withOffsets)
+        var partialClear = offsetOriginal
+        partialClear.x = ""
+        XCTAssertThrowsError(try partialClear.changes(from: offsetOriginal))
+
+        // Duplicate modifiers in hotkey are rejected.
+        var duplicateMod = original
+        duplicateMod.hotkey = "cmd+cmd+grave"
+        XCTAssertThrowsError(try duplicateMod.changes(from: original))
+
+        duplicateMod.hotkey = "alt+opt+space"
+        XCTAssertThrowsError(try duplicateMod.changes(from: original))
+    }
 }
