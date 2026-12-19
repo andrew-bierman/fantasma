@@ -19,13 +19,21 @@ chmod +x "$APP/Contents/MacOS/$APP_NAME"
 
 # SPM resource bundles (Ghostty's shell integration + terminfo) must ship
 # inside the app or ghostty_init crashes at launch.
-for bundle in "$RELEASE_DIR"/*.bundle; do
+shopt -s nullglob
+bundles=("$RELEASE_DIR"/*.bundle)
+shopt -u nullglob
+if [ "${#bundles[@]}" -eq 0 ]; then
+    echo "build-app FAILED: no SPM resource bundles (*.bundle) found in $RELEASE_DIR" >&2
+    exit 1
+fi
+for bundle in "${bundles[@]}"; do
     # -f: SPM marks cached bundle files read-only (444); a pre-existing
     # destination (cached CI workspace) would fail a plain overwrite.
     cp -Rf "$bundle" "$APP/Contents/Resources/"
 done
 
 # Compile the layered icon and its fallback for older macOS versions.
+mkdir -p "$ROOT/.build"
 ICON_PLIST="$ROOT/.build/app-icon.plist"
 xcrun actool "$ROOT/Assets/AppIcon.icon" \
     --compile "$APP/Contents/Resources" \
@@ -53,6 +61,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <string>${VERSION}</string>
     <key>CFBundleVersion</key>
     <string>${VERSION}</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
     <key>NSAppSleepDisabled</key>
@@ -64,7 +74,7 @@ PLIST
 
 # Ad-hoc signature so the app launches locally; a real Developer ID signature
 # (needed for notarization) is applied by scripts/notarize.sh.
-codesign --force --deep --sign - "$APP" 2>/dev/null || true
+codesign --force --deep --sign - "$APP"
 "$APP/Contents/MacOS/$APP_NAME" +verify-bundle
 
 echo "Built $APP"

@@ -15,8 +15,10 @@ APP="$ROOT/Fantasma.app"
 
 [ -d "$APP" ] || { echo "Fantasma.app not found — run scripts/build-app.sh first" >&2; exit 1; }
 
-IDENTITY="${IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-  | grep "Developer ID Application" | head -1 | sed 's/.*"\(.*\)"/\1/')}"
+if [ -z "${IDENTITY:-}" ]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk '/Developer ID Application/ && !found { sub(/^[^"]*"/, ""); sub(/".*$/, ""); print; found=1 }' || true)"
+fi
 [ -n "$IDENTITY" ] || {
   echo "No Developer ID Application identity found in the keychain." >&2
   echo "Install your cert, or set IDENTITY=\"Developer ID Application: ...\"" >&2
@@ -29,6 +31,7 @@ codesign --force --options runtime --sign "$IDENTITY" --timestamp "$APP"
 codesign --verify --deep --strict --verbose=2 "$APP"
 
 ZIP="$ROOT/Fantasma-notarize.zip"
+trap 'rm -f "$ZIP"' EXIT
 ditto -c -k --keepParent "$APP" "$ZIP"
 
 echo "Submitting to Apple notary service (this can take a few minutes)..."

@@ -149,6 +149,25 @@ exec "$TEST_REAL_CP" "$@"
         assert os.readlink(cli) == str(installed / "Contents/MacOS/Fantasma")
         assert launch.read_text().splitlines() == [str(installed)]
 
+        # Custom DEST must not delete ~/Applications/Fantasma.app, and
+        # FANTASMA_NO_LAUNCH=1 must skip launching the app.
+        home_app_snapshot = snapshot(installed)
+        launch.unlink()
+        custom_dest = root / "custom-dest"
+        subprocess.run(
+            command,
+            env={**env, "DEST": str(custom_dest), "FANTASMA_NO_LAUNCH": "1"},
+            check=True,
+        )
+        custom_installed = custom_dest / "Fantasma.app"
+        assert custom_installed.is_dir(), "Custom DEST install did not create Fantasma.app"
+        assert snapshot(custom_installed) == expected, "Custom DEST app differs from fixture"
+        assert installed.is_dir() and snapshot(installed) == home_app_snapshot, (
+            "Custom DEST install modified or deleted ~/Applications/Fantasma.app"
+        )
+        assert not launch.exists(), "Installer launched app despite FANTASMA_NO_LAUNCH=1"
+        assert os.readlink(cli) == str(custom_installed / "Contents/MacOS/Fantasma")
+
 
 if __name__ == "__main__":
     installer = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parents[2] / "install.sh"

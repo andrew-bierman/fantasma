@@ -47,6 +47,15 @@ done
 say_step() { printf '==> %s\n' "$*"; }
 say_fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 
+TEMP_DIRS=()
+register_temp_dir() { TEMP_DIRS+=("$1"); }
+cleanup_temp_dirs() {
+  if [[ "${#TEMP_DIRS[@]}" -gt 0 ]]; then
+    rm -rf "${TEMP_DIRS[@]}"
+  fi
+}
+trap cleanup_temp_dirs EXIT
+
 # ---------------------------------------------------------------------------
 # Flow 1 (bundle / CLI): Verify Fantasma.app bundle & non-GUI CLI actions
 # ---------------------------------------------------------------------------
@@ -84,6 +93,7 @@ verify_bundle_and_cli() {
   # Verify symlinked CLI invocation (mirrors ~/.local/bin/fantasma)
   local cli_dir
   cli_dir="$(mktemp -d "$SCRATCH_ROOT/fantasma-cli.XXXXXX")"
+  register_temp_dir "$cli_dir"
   ln -s "$BIN_PATH" "$cli_dir/fantasma"
   "$cli_dir/fantasma" +show-config >/dev/null
   "$cli_dir/fantasma" -h >/dev/null
@@ -97,11 +107,12 @@ verify_live_install() {
   say_step "Flow 1c: Live README installer in isolated HOME"
   local fake_home
   fake_home="$(mktemp -d "$SCRATCH_ROOT/fantasma-install-home.XXXXXX")"
-  HOME="$fake_home" bash -c 'curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash'
+  register_temp_dir "$fake_home"
+  HOME="$fake_home" DEST="$fake_home/Applications" FANTASMA_NO_LAUNCH=1 \
+    bash -c 'curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/install.sh | bash'
 
   local installed_app="$fake_home/Applications/Fantasma.app"
-  [[ -d "$installed_app" ]] || installed_app="/Applications/Fantasma.app"
-  [[ -d "$installed_app" ]] || say_fail "Live installer did not install Fantasma.app"
+  [[ -d "$installed_app" ]] || say_fail "Live installer did not install Fantasma.app into $installed_app"
   codesign --verify --deep --strict "$installed_app" || say_fail "Installed app failed codesign"
   spctl -a -vv "$installed_app" || say_fail "Installed app failed spctl"
   [[ -L "$fake_home/.local/bin/fantasma" ]] || say_fail "~/.local/bin/fantasma symlink missing"
@@ -128,6 +139,7 @@ verify_release_integrity() {
   sha_name="${zip_name}.sha256"
 
   rel_dir="$(mktemp -d "$SCRATCH_ROOT/fantasma-rel.XXXXXX")"
+  register_temp_dir "$rel_dir"
   gh release download "$latest_tag" -R andrew-bierman/fantasma -p "$zip_name" -p "$sha_name" -D "$rel_dir"
   (cd "$rel_dir" && shasum -a 256 -c "$sha_name") || say_fail "Release checksum verification failed"
   rm -rf "$rel_dir"
@@ -191,6 +203,7 @@ cleanup() {
   restore_file "$CONFIG_PATH" "fantasma.conf"
   restore_file "$STATE_PATH" "state.toml"
   rm -rf "$BACKUP_DIR" "$E2E_WORK_DIR"
+  cleanup_temp_dirs
 }
 trap cleanup EXIT
 
@@ -241,6 +254,7 @@ MARKER_FILE="$E2E_WORK_DIR/echo.out"
 PWD_FILE="$E2E_WORK_DIR/pwd.out"
 SUB_DIR="$E2E_WORK_DIR/subdir"
 mkdir -p "$SUB_DIR"
+SUB_DIR="$(cd "$SUB_DIR" && pwd -P)"
 
 "$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.3' \
   -e "tell application \"System Events\" to keystroke \"echo fantasma-e2e > '$MARKER_FILE'\" & return"
@@ -305,8 +319,8 @@ grep -q "Dracula" <<< "$reloaded_cfg" || say_fail "Theme did not persist across 
 say_step "Flow 6: Check for Updates menu item present"
 "$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to click menu bar item 1 of menu bar 1'
 sleep 0.3
-has_update_item="$("$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to exists menu item "Check for Updates..." of menu 1 of menu bar item 1 of menu bar 1' 2>/dev/null || echo false)"
+has_update_item="$("$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to exists menu item "Check for Updates…" of menu 1 of menu bar item 1 of menu bar 1' 2>/dev/null || echo false)"
 "$OSASC" -e 'tell application "System Events" to key code 53' 2>/dev/null || true
-[[ "$has_update_item" == "true" ]] || say_fail "Check for Updates... menu item not found"
+[[ "$has_update_item" == "true" ]] || say_fail "Check for Updates… menu item not found"
 
 echo "E2E GUI OK"
