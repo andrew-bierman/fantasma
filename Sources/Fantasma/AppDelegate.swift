@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gate = SummonGate()
     private var activationRetry: DispatchWorkItem?
     private var armHold: DispatchWorkItem?
+    private var focusGeneration: UInt64 = 0
     private var lsReopenFired = false
     private var finalActivationRetryUsed = false
     private var keyMonitor: Any?
@@ -40,7 +41,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // immediately (KTD3).
         NSApp.setActivationPolicy(.accessory)
 
-        let visibleFrame = NSScreen.main?.visibleFrame ?? .zero
+        let visibleFrame = NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
+            ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let frame = OverlayGeometry.frame(
             for: visibleFrame,
             // Precedence (see FloatFrameState): config wins over the
@@ -105,24 +108,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A borderless window has no menu bar to carry key equivalents
         // (KTD6); normal windows need the same treatment for Cmd+W.
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self else { return event }
+            let isFloat = event.window === self.window
+            let normal = isFloat ? nil : self.normalWindows.first(where: { $0.window === event.window })
+            guard isFloat || normal != nil else { return event }
+
+            // Zoom keys first (⌘=/⌘+/⌘−/⌘0 and numeric keypad equivalents);
+            // these allow .shift (for ⌘+) and .numericPad while rejecting
+            // other modifiers like Option/Control.
+            if let direction = FontZoom.Direction.from(
+                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags
+            ) {
+                if isFloat {
+                    self.surface?.applyFontZoom(direction)
+                } else {
+                    normal?.applyFontZoom(direction)
+                }
+                return nil
+            }
+
             guard event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting(.function) == .command
             else { return event }
-            if event.window === self?.window {
-                // Zoom keys first (⌘=/⌘+/⌘−/⌘0); they never collide with
-                // the window commands below.
-                if let direction = FontZoom.Direction(matching: event.charactersIgnoringModifiers) {
-                    self?.surface?.applyFontZoom(direction)
-                    return nil
-                }
+
+            if isFloat {
                 switch event.charactersIgnoringModifiers {
                 case "f":
-                    self?.findBar?.toggle()
+                    self.findBar?.toggle()
+                    return nil
+                case "n":
+                    self.openNormalWindow()
                     return nil
                 case "w":
-                    self?.hide()
+                    self.hide()
                     return nil
                 case ",":
-                    self?.openSettings(nil)
+                    self.openSettings(nil)
                     return nil
                 case "q":
                     NSApp.terminate(nil)
@@ -131,11 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return event
                 }
             }
-            if let normal = self?.normalWindows.first(where: { $0.window === event.window }) {
-                if let direction = FontZoom.Direction(matching: event.charactersIgnoringModifiers) {
-                    normal.applyFontZoom(direction)
-                    return nil
-                }
+            if let normal {
                 switch event.charactersIgnoringModifiers {
                 case "f":
                     normal.toggleFind()
@@ -144,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     normal.close()
                     return nil
                 case ",":
-                    self?.openSettings(nil)
+                    self.openSettings(nil)
                     return nil
                 default:
                     return event
@@ -406,9 +423,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         // Cmd-Tab back to a hidden Fantasma must re-summon the float —
         // activation alone leaves the app active with no visible window
-        // and dead input. Ignore activation during our own hide path.
+        // and dead input. Ignore activation during our own hide path or
+        // when a normal tiled window is already visible.
         guard !pinned, !isQuitting, settingsWindow?.isVisible != true, let window else { return }
         if !window.isVisible {
+            guard !normalWindows.contains(where: { $0.window.isVisible }) else { return }
             show()
         } else if !gate.armed, activationRetry == nil, armHold == nil {
             // Fresh launch: LaunchServices activation arrived after show()'s
@@ -457,21 +476,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard config != previous else { return }
         syncStatusMenu()
         rebindHotkeyIfNeeded(previous: previous)
-        // Hard rule: live shells survive a reload. New windows already read
-        // `config` at creation, so every future surface picks up the new
-        // values with no further work. The one safe in-place refresh is the
-        // float's surface under clear_on_open — that shell dies on the next
-        // hide anyway, so rebuilding it now honors theme/font/padding
-        // immediately; with clear_on_open off the float keeps its surface
-        // until relaunch.
-        guard config.clearOnOpen, let window else { return }
-        let surfaceChanged = config.theme != previous.theme
+        let themeChanged = config.theme != previous.theme
             || config.themeLight != previous.themeLight
             || config.themeDark != previous.themeDark
+        if themeChanged {
+            let themeName = TerminalSurface.effectiveThemeName(for: config)
+            for controller in normalWindows {
+                controller.applyTheme(named: themeName)
+            }
+            if !config.clearOnOpen, let surface {
+                surface.applyTheme(named: themeName)
+                dragBar?.terminalBackground = surface.backgroundColor
+            }
+        }
+        // Hard rule: live shells survive a reload. New windows already read
+        // `config` at creation, so every future surface picks up the new
+        // values with no further work. Theme changes apply in place above;
+        // the one safe full rebuild is the float's surface under clear_on_open
+        // — that shell dies on the next hide anyway, so rebuilding it now
+        // honors theme/font/padding/link/command changes immediately.
+        guard config.clearOnOpen, let window else { return }
+        let surfaceChanged = themeChanged
             || config.fontSize != previous.fontSize
             || config.padding != previous.padding
             || config.fontFamily != previous.fontFamily
             || config.copyOnSelect != previous.copyOnSelect
+            || config.linkUrl != previous.linkUrl
             || config.command != previous.command
         guard surfaceChanged, let surface else { return }
         cwdTracker.remove(ObjectIdentifier(surface))
@@ -488,11 +518,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Named phase: rebind the global hotkey when a reload changed it.
     /// Runs before the reload's early-return guards — a hotkey-only edit
     /// must rebind even when `clear_on_open` or a surface no-op would
-    /// otherwise return. On Carbon register failure after a successful
-    /// unregister, rolls back to the previous working combo so a live
-    /// hotkey is never left dead.
+    /// otherwise return. Invalid edits are rejected before tearing down the
+    /// live hotkey, and Carbon register failure rolls back to the previous
+    /// working combo so a live hotkey is never left dead.
     private func rebindHotkeyIfNeeded(previous: FantasmaConfig) {
         guard HotkeyParser.changed(previous: previous.hotkey, current: config.hotkey) else { return }
+        if case .invalid(let rawValue) = HotkeyParser.parse(config.hotkey) {
+            config.hotkey = previous.hotkey
+            fantasmaLog("hotkey config \"\(rawValue)\" is invalid; keeping previous binding \"\(previous.hotkey)\"")
+            return
+        }
         unregisterGlobalHotkey()
         if registerHotkeyBinding(config.hotkey) {
             fantasmaLog("hotkey rebound: \"\(previous.hotkey)\" → \"\(config.hotkey)\"")
@@ -518,8 +553,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         trackWorkingDirectory(of: controller.surface)
         controller.onClosed = { [weak self] finished in
             self?.normalWindows.removeAll { $0 === finished }
-            // Drop the closed window's surface from the tracker so its
-            // last directory cannot seed a later spawn.
+            // Drop the closed window's surface entry so its identifier is
+            // not retained after close.
             self?.cwdTracker.remove(ObjectIdentifier(finished.surface))
             // Last normal window closed: drop the menu bar by returning to
             // accessory (the float re-upgrades to accessory on its own show).
@@ -623,6 +658,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
 
         self.surface = surface
+        // When attaching into an already-key float (e.g. re-summon after
+        // clear_on_open teardown or live reloadConfig rebuild), windowDidBecomeKey
+        // already fired while surface was nil; activate now so OSC 7 updates
+        // advance lastKnown.
+        if window.isKeyWindow {
+            cwdTracker.activate(ObjectIdentifier(surface))
+        }
         // Find bar rides the surface lifecycle: a torn-down surface ended
         // its engine search thread, so every mount starts with a fresh,
         // closed bar bound to the new surface.
@@ -649,6 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard config.rememberFrame, preOneShotFrame == nil, let window else { return }
         let visibleFrame = window.screen?.visibleFrame
             ?? NSScreen.main?.visibleFrame
+            ?? NSScreen.screens.first?.visibleFrame
             ?? window.frame
         let state = FloatFrameState.from(frame: window.frame, visibleFrame: visibleFrame)
         do {
@@ -802,19 +845,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The Ghostty surface becomes first responder via its own focus
         // path; the binding lands only after the view mounts (KTD4).
         guard let window, let surface else { return }
-        var attempts = 0
-        func attempt() {
-            surface.focus()
-            guard window.firstResponder === window, window.isVisible, attempts < 10 else { return }
-            attempts += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { attempt() }
+        focusGeneration &+= 1
+        let generation = focusGeneration
+        scheduleFocusAttempt(
+            generation: generation,
+            window: window,
+            surface: surface,
+            remainingAttempts: 10
+        )
+    }
+
+    private func scheduleFocusAttempt(
+        generation: UInt64,
+        window: OverlayWindow,
+        surface: TerminalSurface,
+        remainingAttempts: Int
+    ) {
+        guard focusGeneration == generation,
+              self.surface === surface,
+              window.isVisible else { return }
+        surface.focus()
+        guard window.firstResponder === window, remainingAttempts > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self, weak window, weak surface] in
+            guard let self, let window, let surface else { return }
+            self.scheduleFocusAttempt(
+                generation: generation,
+                window: window,
+                surface: surface,
+                remainingAttempts: remainingAttempts - 1
+            )
         }
-        attempt()
     }
 
     private func hide() {
         // Dismiss the gate first: orderOut fires didResignKey, and an
         // armed gate would route that into a re-summon fight.
+        focusGeneration &+= 1
         cancelSummonTimers()
         gate.hid()
         guard let window, window.isVisible else { return }

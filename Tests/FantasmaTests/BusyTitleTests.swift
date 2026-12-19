@@ -62,8 +62,8 @@ final class BusyTitleTests: XCTestCase {
         XCTAssertFalse(idle.isBusy)
         XCTAssertEqual(idle.lockedShellPid, 4242)
 
-        // A different foreground is busy and clears the lock; the shell
-        // re-locks by name once it is foreground again.
+        // A different foreground is busy while keeping the login shell pid
+        // locked so returning to the login shell restores idle by identity.
         let busy = BusyTitle.hasRunningCommand(
             foregroundPid: 200,
             foregroundName: "vim",
@@ -71,15 +71,57 @@ final class BusyTitleTests: XCTestCase {
             shellPid: 4242
         )
         XCTAssertTrue(busy.isBusy)
-        XCTAssertNil(busy.lockedShellPid)
-        let relocked = BusyTitle.hasRunningCommand(
+        XCTAssertEqual(busy.lockedShellPid, 4242)
+        let returned = BusyTitle.hasRunningCommand(
+            foregroundPid: 4242,
+            foregroundName: "zsh",
+            shellName: "zsh",
+            shellPid: busy.lockedShellPid
+        )
+        XCTAssertFalse(returned.isBusy)
+        XCTAssertEqual(returned.lockedShellPid, 4242)
+    }
+
+    func testNestedSubshellRemainsBusyWhileShellPidIsLocked() {
+        // Lock the login shell first.
+        let initial = BusyTitle.hasRunningCommand(
             foregroundPid: 4242,
             foregroundName: "zsh",
             shellName: "zsh",
             shellPid: nil
         )
-        XCTAssertFalse(relocked.isBusy)
-        XCTAssertEqual(relocked.lockedShellPid, 4242)
+        XCTAssertFalse(initial.isBusy)
+        XCTAssertEqual(initial.lockedShellPid, 4242)
+
+        // Running a nested `zsh` (different pid, same basename) must stay busy
+        // across consecutive polls instead of re-locking onto the child shell.
+        let nestedFirst = BusyTitle.hasRunningCommand(
+            foregroundPid: 5000,
+            foregroundName: "zsh",
+            shellName: "zsh",
+            shellPid: initial.lockedShellPid
+        )
+        XCTAssertTrue(nestedFirst.isBusy)
+        XCTAssertEqual(nestedFirst.lockedShellPid, 4242)
+
+        let nestedSecond = BusyTitle.hasRunningCommand(
+            foregroundPid: 5000,
+            foregroundName: "zsh",
+            shellName: "zsh",
+            shellPid: nestedFirst.lockedShellPid
+        )
+        XCTAssertTrue(nestedSecond.isBusy)
+        XCTAssertEqual(nestedSecond.lockedShellPid, 4242)
+
+        // Once the subshell exits, the original login shell pid is idle again.
+        let backToLogin = BusyTitle.hasRunningCommand(
+            foregroundPid: 4242,
+            foregroundName: "zsh",
+            shellName: "zsh",
+            shellPid: nestedSecond.lockedShellPid
+        )
+        XCTAssertFalse(backToLogin.isBusy)
+        XCTAssertEqual(backToLogin.lockedShellPid, 4242)
     }
 
     func testDisplayTitle() {

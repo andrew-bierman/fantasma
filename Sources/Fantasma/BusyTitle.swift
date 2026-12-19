@@ -19,10 +19,10 @@ enum BusyTitle {
 
     /// Pure busy policy: is a foreground command running (as opposed to
     /// the login shell), and the shell pid this sample locks. Once
-    /// identified, process identity wins over names — a child shell can
-    /// share the login shell's basename — so a locked shellPid is cleared
-    /// exactly when the foreground stops being it, and re-locked by
-    /// basename only while unidentified. Before the shell pid is observed,
+    /// identified, process identity stays locked for the lifetime of the
+    /// window so a nested child shell sharing the login shell's basename
+    /// (e.g. `zsh` inside `zsh`) is still recognized as a running command
+    /// instead of re-locking as idle. Before the shell pid is observed,
     /// the `/bin/sh -c 'exec <shell> -l'` wrapper Fantasma launches
     /// through is ignored rather than shown as a running command.
     static func hasRunningCommand(
@@ -32,11 +32,11 @@ enum BusyTitle {
         shellPid: pid_t?
     ) -> (isBusy: Bool, lockedShellPid: pid_t?) {
         guard let foregroundPid else {
-            return (false, nil)
+            return (false, shellPid)
         }
         if let shellPid {
             let isShell = foregroundPid == shellPid
-            return (!isShell, isShell ? shellPid : nil)
+            return (!isShell, shellPid)
         }
         if foregroundName == shellName {
             return (false, foregroundPid)
