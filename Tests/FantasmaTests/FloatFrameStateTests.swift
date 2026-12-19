@@ -30,6 +30,20 @@ final class FloatFrameStateTests: XCTestCase {
         XCTAssertEqual(FloatFrameState.parse(FloatFrameState().serialized()), FloatFrameState())
     }
 
+    func testParseHandlesCRLFLineEndings() {
+        let crlf = "# fantasma float frame state\r\nx = 120\r\ny = 90\r\nwidth = 960\r\nheight = 620\r\n"
+        XCTAssertEqual(
+            FloatFrameState.parse(crlf),
+            FloatFrameState(x: 120, y: 90, width: 960, height: 620)
+        )
+
+        let spacedCRLF = "  x = 42  \r\n\r\n# comment\r\n  height = 300 \r\n"
+        XCTAssertEqual(
+            FloatFrameState.parse(spacedCRLF),
+            FloatFrameState(x: 42, height: 300)
+        )
+    }
+
     // MARK: - Corrupt-file fallback
 
     func testCorruptTextYieldsEmptyState() {

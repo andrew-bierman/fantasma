@@ -29,25 +29,27 @@ final class EdgeResizeControllerView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         guard let window else { return }
-        let start = event.locationInWindow
-        let local = convert(start, from: nil)
+        let local = convert(event.locationInWindow, from: nil)
         let edges = Self.edges(at: local, in: bounds)
         if edges.isEmpty {
             Self.dragMove(window)
             return
         }
         let startFrame = window.frame
+        let startMouse = NSEvent.mouseLocation
+        var didDrag = false
         var dragging = true
         while dragging, let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
             if next.type == .leftMouseUp {
                 dragging = false
                 continue
             }
-            let delta = NSPoint(
-                x: next.locationInWindow.x - start.x,
-                y: next.locationInWindow.y - start.y
-            )
+            let delta = Self.dragDelta(from: startMouse, to: NSEvent.mouseLocation)
             Self.resize(window, from: startFrame, delta: delta, edges: edges, minSize: OverlayGeometry.minimumSize)
+            didDrag = true
+        }
+        if didDrag {
+            NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: window)
         }
     }
 
@@ -87,32 +89,31 @@ final class EdgeResizeControllerView: NSView {
         )
     }
 
-    /// Applies a drag delta to the start frame for the given edges.
+    static func dragDelta(from startMouse: NSPoint, to currentMouse: NSPoint) -> NSPoint {
+        NSPoint(
+            x: currentMouse.x - startMouse.x,
+            y: currentMouse.y - startMouse.y
+        )
+    }
+
+    /// Applies a screen-space drag delta (`+x` right, `+y` up) to the start
+    /// frame for the given edges, anchoring the opposite edge(s).
     static func resize(_ window: NSWindow, from startFrame: NSRect, delta: NSPoint, edges: Edges, minSize: NSSize) {
         var minX = startFrame.minX, minY = startFrame.minY
         var width = startFrame.width, height = startFrame.height
 
         if edges.contains(.left) {
-            minX = startFrame.minX + delta.x
-            width = startFrame.maxX - minX
-            if width < minSize.width {
-                width = minSize.width
-                minX = startFrame.maxX - minSize.width
-            }
+            width = max(minSize.width, startFrame.width - delta.x)
+            minX = startFrame.maxX - width
         } else if edges.contains(.right) {
             width = max(minSize.width, startFrame.width + delta.x)
         }
 
         if edges.contains(.bottom) {
-            minY = startFrame.minY + delta.y
-            height = startFrame.maxY - minY
-            if height < minSize.height {
-                height = minSize.height
-                minY = startFrame.maxY - minSize.height
-            }
-        } else if edges.contains(.top) {
             height = max(minSize.height, startFrame.height - delta.y)
             minY = startFrame.maxY - height
+        } else if edges.contains(.top) {
+            height = max(minSize.height, startFrame.height + delta.y)
         }
 
         window.setFrame(NSRect(x: minX, y: minY, width: width, height: height), display: true)
