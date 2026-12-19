@@ -191,10 +191,15 @@ out=""
 url=""
 saw_https=0
 saw_tls12=0
+auth_cfg=""
+if [ -n "${TEST_CURL_ARGV:-}" ]; then
+    printf '%s\\n' "$@" >> "$TEST_CURL_ARGV"
+fi
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -o) out="$2"; shift 2 ;;
-        -H|-K|--connect-timeout|--max-time|--retry) shift 2 ;;
+        -K) auth_cfg="$2"; shift 2 ;;
+        -H|--connect-timeout|--max-time|--retry) shift 2 ;;
         --proto)
             if [ "$2" = "=https" ]; then saw_https=1; fi
             shift 2
@@ -208,6 +213,14 @@ done
 [ "$saw_tls12" -eq 1 ] || { echo "curl missing --tlsv1.2" >&2; exit 2; }
 case "$url" in
     */releases/latest)
+        if [ -n "$auth_cfg" ] && [ -n "${TEST_CURL_AUTH_CFG:-}" ]; then
+            cp "$auth_cfg" "$TEST_CURL_AUTH_CFG"
+            "$TEST_REAL_PYTHON" -c 'import os, stat, sys; print(oct(stat.S_IMODE(os.stat(sys.argv[1]).st_mode)))' "$auth_cfg" > "$TEST_CURL_AUTH_MODE"
+        fi
+        if [ "${TEST_REQUIRE_AUTH_CFG:-0}" = 1 ] && [ -z "$auth_cfg" ]; then
+            echo "curl missing -K auth config" >&2
+            exit 2
+        fi
         if [ -n "$out" ]; then cp "$TEST_RELEASE_JSON" "$out"; else cat "$TEST_RELEASE_JSON"; fi
         ;;
     *.sha256)
@@ -268,8 +281,13 @@ exec "$TEST_REAL_CP" "$@"
         cli.symlink_to("previous-cli")
         previous = snapshot(installed)
         command = ["bash", str(installer)]
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in ("GITHUB_TOKEN", "GH_TOKEN", "FANTASMA_NO_LAUNCH")
+        }
         env = {
-            **os.environ,
+            **base_env,
             "HOME": str(home),
             "DEST": str(installed.parent),
             "PATH": f"{stubs}:{os.environ['PATH']}",
@@ -283,6 +301,10 @@ exec "$TEST_REAL_CP" "$@"
             "TEST_REAL_PYTHON": sys.executable,
         }
         for label, overrides, message in (
+            ("token_newline", {"GITHUB_TOKEN": "ghp_bad\ntoken"}, "invalid GitHub token format"),
+            ("token_cr", {"GITHUB_TOKEN": "ghp_bad\rtoken"}, "invalid GitHub token format"),
+            ("token_quote", {"GITHUB_TOKEN": 'ghp_bad"token'}, "invalid GitHub token format"),
+            ("token_backslash", {"GITHUB_TOKEN": r"ghp_bad\token"}, "invalid GitHub token format"),
             ("omit_checksum_asset", {"TEST_RELEASE_JSON": str(omit_sha_json)}, "could not resolve release checksum asset"),
             ("wrong_url_origin", {"TEST_RELEASE_JSON": str(wrong_origin_json)}, "unexpected release asset URL"),
             ("invalid_tag", {"TEST_RELEASE_JSON": str(invalid_tag_json)}, "invalid release tag"),
@@ -365,6 +387,35 @@ exec "$TEST_REAL_CP" "$@"
         assert os.path.isabs(cli_target), f"Relative DEST produced non-absolute CLI symlink: {cli_target}"
         assert cli_target == str(rel_installed / "Contents/MacOS/Fantasma")
 
+        # GITHUB_TOKEN must be passed to curl via a 0600 -K config file, never on argv
+        secret_token = "ghp_test_secret_token_12345"
+        curl_argv_log = root / "curl-argv.log"
+        curl_auth_cfg = root / "curl-auth.cfg"
+        curl_auth_mode = root / "curl-auth.mode"
+        subprocess.run(
+            command,
+            env={
+                **env,
+                "GITHUB_TOKEN": secret_token,
+                "FANTASMA_NO_LAUNCH": "1",
+                "TEST_REQUIRE_AUTH_CFG": "1",
+                "TEST_CURL_ARGV": str(curl_argv_log),
+                "TEST_CURL_AUTH_CFG": str(curl_auth_cfg),
+                "TEST_CURL_AUTH_MODE": str(curl_auth_mode),
+            },
+            check=True,
+        )
+        assert curl_auth_cfg.exists(), "curl did not receive -K auth config"
+        assert curl_auth_mode.read_text(encoding="utf-8").strip() == "0o600", (
+            f"Expected 0o600 curl auth config, got {curl_auth_mode.read_text(encoding='utf-8').strip()}"
+        )
+        assert curl_auth_cfg.read_text(encoding="utf-8") == (
+            f'header = "Authorization: Bearer {secret_token}"\n'
+        )
+        assert secret_token not in curl_argv_log.read_text(encoding="utf-8"), (
+            "GITHUB_TOKEN leaked into curl argv"
+        )
+
 
 def extract_bash_functions(script_path: Path, names: tuple[str, ...]) -> str:
     text = script_path.read_text(encoding="utf-8")
@@ -402,6 +453,39 @@ def test_e2e_backup_restore_symlink_safety(repo_root: Path) -> None:
         backup_dir = root / "backup"
         backup_dir.mkdir()
 
+        # Test partial backup safety: backing up fantasma.conf (detaching its symlink)
+        # and aborting before state.toml must restore fantasma.conf without deleting
+        # an un-backed-up state.toml.
+        unbacked_state = state_dir / "unbacked-state.toml"
+        unbacked_state.write_text("existing = true\n", encoding="utf-8")
+        partial_backup_dir = root / "partial-backup"
+        partial_backup_dir.mkdir()
+        partial_script = f"""
+set -euo pipefail
+BACKUP_DIR={json.dumps(str(partial_backup_dir))}
+CONFIG_PATH={json.dumps(str(cfg_link))}
+STATE_PATH={json.dumps(str(unbacked_state))}
+{funcs}
+
+backup_file "$CONFIG_PATH" "fantasma.conf"
+[[ -f "$BACKUP_DIR/fantasma.conf.ready" ]]
+[[ ! -f "$BACKUP_DIR/state.toml.ready" ]]
+[[ ! -L "$CONFIG_PATH" && -f "$CONFIG_PATH" ]]
+printf 'mutated = true\\n' > "$CONFIG_PATH"
+
+# Simulate cleanup firing before backup_file ran for state.toml
+restore_file "$CONFIG_PATH" "fantasma.conf"
+restore_file "$STATE_PATH" "state.toml"
+"""
+        subprocess.run(["bash", "-c", partial_script], check=True)
+        assert cfg_link.is_symlink() and os.readlink(cfg_link) == str(dot_cfg), (
+            "Partial abort failed to restore already-detached symlink"
+        )
+        assert dot_cfg.read_text(encoding="utf-8") == "theme = Nord\n"
+        assert unbacked_state.read_text(encoding="utf-8") == "existing = true\n", (
+            "restore_file clobbered state.toml despite missing per-file .ready marker"
+        )
+
         test_script = f"""
 set -euo pipefail
 BACKUP_DIR={json.dumps(str(backup_dir))}
@@ -412,7 +496,6 @@ STATE_PATH={json.dumps(str(state_link))}
 # 1. Back up symlinked config and dangling symlinked state
 backup_file "$CONFIG_PATH" "fantasma.conf"
 backup_file "$STATE_PATH" "state.toml"
-touch "$BACKUP_DIR/ready"
 
 # Symlink must be detached into a regular working copy before any writes
 [[ ! -L "$CONFIG_PATH" && -f "$CONFIG_PATH" ]]
@@ -439,12 +522,11 @@ restore_file "$STATE_PATH" "state.toml"
         assert os.readlink(state_link) == str(dangling_target)
         assert not dangling_target.exists(), "Dangling symlink target was created during E2E!"
 
-        # Verify premature cleanup before ready marker does not clobber config
+        # Verify restore_file guards restoration behind per-file .ready marker
         e2e_text = e2e_script.read_text(encoding="utf-8")
-        assert '[[ -f "$BACKUP_DIR/ready" ]]' in e2e_text, (
-            "scripts/e2e.sh cleanup must guard restore_file behind $BACKUP_DIR/ready"
+        assert '[[ -f "$BACKUP_DIR/$name.ready" ]] || return 0' in e2e_text, (
+            "scripts/e2e.sh restore_file must guard restoration behind $BACKUP_DIR/$name.ready"
         )
-        assert 'touch "$BACKUP_DIR/ready"' in e2e_text
 
 
 def test_extras(repo_root: Path) -> None:
