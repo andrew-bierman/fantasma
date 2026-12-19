@@ -138,4 +138,44 @@ final class BusyTitleTests: XCTestCase {
         XCTAssertNotNil(name)
         XCTAssertFalse(name?.isEmpty ?? true)
     }
+
+    func testFallbackProcessNameResolvesOwnPidAndRejectsInvalidPid() {
+        let name = BusyTitle.fallbackProcessName(for: getpid())
+        XCTAssertNotNil(name)
+        XCTAssertFalse(name?.isEmpty ?? true)
+        XCTAssertNil(BusyTitle.fallbackProcessName(for: -1))
+    }
+
+    func testNilForegroundNameBeforeLockIsIdle() {
+        let result = BusyTitle.hasRunningCommand(
+            foregroundPid: 300,
+            foregroundName: nil,
+            shellName: "zsh",
+            shellPid: nil
+        )
+        XCTAssertFalse(result.isBusy)
+        XCTAssertNil(result.lockedShellPid)
+    }
+
+    func testNilForegroundPidPreservesLockedShellPid() {
+        let result = BusyTitle.hasRunningCommand(
+            foregroundPid: nil,
+            foregroundName: nil,
+            shellName: "zsh",
+            shellPid: 4242
+        )
+        XCTAssertFalse(result.isBusy)
+        XCTAssertEqual(result.lockedShellPid, 4242)
+    }
+
+    func testLoginShellNamedShLocksShellPidInsteadOfBeingIgnored() {
+        let result = BusyTitle.hasRunningCommand(
+            foregroundPid: 777,
+            foregroundName: "sh",
+            shellName: "sh",
+            shellPid: nil
+        )
+        XCTAssertFalse(result.isBusy)
+        XCTAssertEqual(result.lockedShellPid, 777)
+    }
 }

@@ -327,6 +327,189 @@ final class OverlayGeometryTests: XCTestCase {
         XCTAssertEqual(window.frame.height, 410, accuracy: 0.5)
         XCTAssertEqual(window.frame.minY, 50, accuracy: 0.5)
         XCTAssertEqual(window.frame.maxY, startFrame.maxY, accuracy: 0.5)
+
+        // Bottom-left corner anchors right (maxX) and top (maxY), including clamp.
+        EdgeResizeControllerView.resize(
+            window,
+            from: startFrame,
+            delta: NSPoint(x: -30, y: -40),
+            edges: [.left, .bottom],
+            minSize: OverlayGeometry.minimumSize
+        )
+        XCTAssertEqual(window.frame.width, 590, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minX, 170, accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxX, startFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.height, 400, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minY, 60, accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxY, startFrame.maxY, accuracy: 0.5)
+
+        EdgeResizeControllerView.resize(
+            window,
+            from: startFrame,
+            delta: NSPoint(x: 500, y: 500),
+            edges: [.left, .bottom],
+            minSize: OverlayGeometry.minimumSize
+        )
+        XCTAssertEqual(window.frame.width, OverlayGeometry.minimumSize.width, accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxX, startFrame.maxX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.height, OverlayGeometry.minimumSize.height, accuracy: 0.5)
+        XCTAssertEqual(window.frame.maxY, startFrame.maxY, accuracy: 0.5)
+
+        // Top-right corner anchors left (minX) and bottom (minY), including clamp.
+        EdgeResizeControllerView.resize(
+            window,
+            from: startFrame,
+            delta: NSPoint(x: 70, y: 80),
+            edges: [.right, .top],
+            minSize: OverlayGeometry.minimumSize
+        )
+        XCTAssertEqual(window.frame.width, 630, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minX, startFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.height, 440, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minY, startFrame.minY, accuracy: 0.5)
+
+        EdgeResizeControllerView.resize(
+            window,
+            from: startFrame,
+            delta: NSPoint(x: -500, y: -500),
+            edges: [.right, .top],
+            minSize: OverlayGeometry.minimumSize
+        )
+        XCTAssertEqual(window.frame.width, OverlayGeometry.minimumSize.width, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minX, startFrame.minX, accuracy: 0.5)
+        XCTAssertEqual(window.frame.height, OverlayGeometry.minimumSize.height, accuracy: 0.5)
+        XCTAssertEqual(window.frame.minY, startFrame.minY, accuracy: 0.5)
+    }
+
+    @MainActor
+    func testEdgeResizeHitTestRespectsEdgesInteriorAndCommandClickPassThrough() {
+        let bounds = NSRect(x: 0, y: 0, width: 560, height: 360)
+        let container = NSView(frame: bounds)
+        let resizer = EdgeResizeControllerView(frame: bounds)
+        container.addSubview(resizer)
+
+        let edgePoint = NSPoint(x: 3, y: 180)
+        let interiorPoint = NSPoint(x: 280, y: 180)
+
+        // Plain clicks: edges claimed, interior passes through.
+        XCTAssertTrue(resizer.hitTest(edgePoint, modifierFlags: []) === resizer)
+        XCTAssertNil(resizer.hitTest(interiorPoint, modifierFlags: []))
+
+        // Cmd-click with no pass-through predicate claims interior for dragging.
+        XCTAssertTrue(resizer.hitTest(interiorPoint, modifierFlags: [.command]) === resizer)
+
+        // When predicate returns true, interior Cmd-click passes through while edges stay claimed.
+        var receivedPoint: NSPoint?
+        resizer.shouldPassThroughCommandClick = { point in
+            receivedPoint = point
+            return true
+        }
+        XCTAssertNil(resizer.hitTest(interiorPoint, modifierFlags: [.command]))
+        XCTAssertEqual(receivedPoint?.x ?? -1, interiorPoint.x, accuracy: 0.5)
+        XCTAssertEqual(receivedPoint?.y ?? -1, interiorPoint.y, accuracy: 0.5)
+        XCTAssertTrue(resizer.hitTest(edgePoint, modifierFlags: [.command]) === resizer)
+
+        // When predicate returns false, interior Cmd-click is still claimed.
+        resizer.shouldPassThroughCommandClick = { _ in false }
+        XCTAssertTrue(resizer.hitTest(interiorPoint, modifierFlags: [.command]) === resizer)
+    }
+
+    func testClampedFramePreservesMultiMonitorAndRecoversDisconnectedScreen() {
+        let builtIn = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let external = NSRect(x: 1440, y: 0, width: 1920, height: 1080)
+
+        // Frame on secondary screen stays on secondary screen.
+        let onExternal = NSRect(x: 1600, y: 200, width: 560, height: 360)
+        XCTAssertEqual(
+            OverlayGeometry.clampedFrame(
+                onExternal,
+                visibleFrames: [builtIn, external],
+                preferredVisibleFrame: builtIn
+            ),
+            onExternal
+        )
+
+        // Frame straddling both screens clamps onto the best-intersecting screen.
+        let straddling = NSRect(x: 1280, y: 200, width: 560, height: 360)
+        let clampedStraddling = OverlayGeometry.clampedFrame(
+            straddling,
+            visibleFrames: [builtIn, external],
+            preferredVisibleFrame: builtIn
+        )
+        XCTAssertEqual(clampedStraddling, NSRect(x: 1440, y: 200, width: 560, height: 360))
+
+        // External display disconnected: off-screen frame moves and clamps onto built-in.
+        let disconnected = NSRect(x: 2000, y: 300, width: 560, height: 360)
+        let recovered = OverlayGeometry.clampedFrame(
+            disconnected,
+            visibleFrames: [builtIn],
+            preferredVisibleFrame: builtIn
+        )
+        XCTAssertEqual(recovered, NSRect(x: 1440 - 560, y: 300, width: 560, height: 360))
+
+        // Oversized frame from a larger disconnected monitor shrinks to fit preferred screen.
+        let huge = NSRect(x: 2000, y: 1200, width: 1800, height: 1000)
+        let shrunk = OverlayGeometry.clampedFrame(
+            huge,
+            visibleFrames: [builtIn],
+            preferredVisibleFrame: builtIn
+        )
+        XCTAssertEqual(shrunk, builtIn)
+
+        // Empty visibleFrames list still clamps into preferredVisibleFrame.
+        let fallback = OverlayGeometry.clampedFrame(
+            disconnected,
+            visibleFrames: [],
+            preferredVisibleFrame: builtIn
+        )
+        XCTAssertEqual(fallback, NSRect(x: 1440 - 560, y: 300, width: 560, height: 360))
+    }
+
+    func testOneShotFrameOverridesAndClamps() {
+        let visible = NSRect(x: 40, y: 30, width: 1200, height: 800)
+        let current = NSRect(x: 200, y: 250, width: 560, height: 360)
+
+        // Full override respects visibleFrame offsets (x from left, y from top).
+        let full = OverlayGeometry.oneShotFrame(
+            current: current,
+            override: FloatFrameState(x: 100, y: 50, width: 700, height: 400),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(full.minX, 140, accuracy: 0.5)
+        XCTAssertEqual(full.maxY, visible.maxY - 50, accuracy: 0.5)
+        XCTAssertEqual(full.width, 700, accuracy: 0.5)
+        XCTAssertEqual(full.height, 400, accuracy: 0.5)
+
+        // Partial override preserves unspecified axes from current.
+        let widthOnly = OverlayGeometry.oneShotFrame(
+            current: current,
+            override: FloatFrameState(width: 640),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(widthOnly.minX, current.minX, accuracy: 0.5)
+        XCTAssertEqual(widthOnly.minY, current.minY, accuracy: 0.5)
+        XCTAssertEqual(widthOnly.width, 640, accuracy: 0.5)
+        XCTAssertEqual(widthOnly.height, current.height, accuracy: 0.5)
+
+        // Too-small size floors at minimumSize; off-screen coords clamp inside visible.
+        let floored = OverlayGeometry.oneShotFrame(
+            current: current,
+            override: FloatFrameState(x: 99_999, y: -500, width: 50, height: 40),
+            visibleFrame: visible
+        )
+        XCTAssertEqual(floored.width, OverlayGeometry.minimumSize.width, accuracy: 0.5)
+        XCTAssertEqual(floored.height, OverlayGeometry.minimumSize.height, accuracy: 0.5)
+        XCTAssertEqual(floored.maxX, visible.maxX, accuracy: 0.5)
+        XCTAssertEqual(floored.maxY, visible.maxY, accuracy: 0.5)
+
+        // Oversized screen override clamps to visibleFrame, including degenerate small screens.
+        let tiny = NSRect(x: 0, y: 0, width: 200, height: 120)
+        let fitted = OverlayGeometry.oneShotFrame(
+            current: current,
+            override: FloatFrameState(x: 10, y: 10, width: 500, height: 400),
+            visibleFrame: tiny
+        )
+        XCTAssertEqual(fitted, tiny)
     }
 
     @MainActor
