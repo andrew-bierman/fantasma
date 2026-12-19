@@ -522,6 +522,15 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(result.diagnostics.first?.key, "theme")
     }
 
+    func testUTF8BOMOnFirstLineParsesWithoutDiagnostics() {
+        let path = writeTemp("\u{FEFF}theme = Nord\nfont_size = 15\n")
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
+        XCTAssertTrue(result.primaryReadable)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertEqual(result.config.theme, "Nord")
+        XCTAssertEqual(result.config.fontSize, 15)
+    }
+
     @MainActor
     func testSurfaceCommandWrapsCustomCommandInLoginShell() {
         XCTAssertEqual(

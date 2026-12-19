@@ -230,4 +230,46 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(SettingsValues(result.config).command, command)
         }
     }
+
+    func testSaveSettingsPreservesCROnlyCRLFAndUTF8BOM() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        // CR-only (\r) file must preserve every line and line ending style.
+        let crPath = directory.appendingPathComponent("cr.conf")
+        try "theme = Dracula\rfont_size = 14\r".write(to: crPath, atomically: true, encoding: .utf8)
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "padding": "12"], path: crPath.path)
+        XCTAssertEqual(
+            try String(contentsOf: crPath, encoding: .utf8),
+            "theme = Nord\rfont_size = 14\rpadding = 12\r"
+        )
+        let crLoaded = FantasmaConfigLoader.loadWithDiagnostics(path: crPath.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(crLoaded.diagnostics.isEmpty)
+        XCTAssertEqual(crLoaded.config.theme, "Nord")
+        XCTAssertEqual(crLoaded.config.fontSize, 14)
+        XCTAssertEqual(crLoaded.config.padding, 12)
+
+        // CRLF file without trailing newline must not introduce bare LF endings.
+        let crlfPath = directory.appendingPathComponent("crlf.conf")
+        try "theme = Dracula\r\nfont_size = 14".write(to: crlfPath, atomically: true, encoding: .utf8)
+        try FantasmaConfigLoader.saveSettings(["padding": "10"], path: crlfPath.path)
+        XCTAssertEqual(
+            try String(contentsOf: crlfPath, encoding: .utf8),
+            "theme = Dracula\r\nfont_size = 14\r\npadding = 10\r\n"
+        )
+
+        // UTF-8 BOM on line 1 must still match the first key and remain readable.
+        let bomPath = directory.appendingPathComponent("bom.conf")
+        try "\u{FEFF}theme = Dracula\nfont_size = 14\n".write(to: bomPath, atomically: true, encoding: .utf8)
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: bomPath.path)
+        XCTAssertEqual(
+            try String(contentsOf: bomPath, encoding: .utf8),
+            "\u{FEFF}theme = Nord\nfont_size = 14\n"
+        )
+        let bomLoaded = FantasmaConfigLoader.loadWithDiagnostics(path: bomPath.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(bomLoaded.diagnostics.isEmpty)
+        XCTAssertEqual(bomLoaded.config.theme, "Nord")
+    }
 }
