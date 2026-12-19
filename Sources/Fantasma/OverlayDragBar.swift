@@ -10,13 +10,19 @@ final class OverlayDragBar: NSView {
         terminalBackground.setFill()
         bounds.fill()
 
-        let brightness = terminalBackground.redComponent * 0.2126
-            + terminalBackground.greenComponent * 0.7152
-            + terminalBackground.blueComponent * 0.0722
-        let gripColor: NSColor = brightness > 0.5 ? .black : .white
-        gripColor.withAlphaComponent(0.48).setFill()
+        Self.gripColor(for: terminalBackground).withAlphaComponent(0.48).setFill()
         let grip = NSRect(x: bounds.midX - 15, y: 8, width: 30, height: 3)
         NSBezierPath(roundedRect: grip, xRadius: 1.5, yRadius: 1.5).fill()
+    }
+
+    static func gripColor(for background: NSColor) -> NSColor {
+        guard let srgb = background.usingColorSpace(.sRGB) else {
+            return .white
+        }
+        let brightness = srgb.redComponent * 0.2126
+            + srgb.greenComponent * 0.7152
+            + srgb.blueComponent * 0.0722
+        return brightness > 0.5 ? .black : .white
     }
 
     override var mouseDownCanMoveWindow: Bool { true }
