@@ -24,11 +24,28 @@ jobs:
           set -euo pipefail
           BASE="${{ github.event.pull_request.base.sha }}"
           HEAD="${{ github.event.pull_request.head.sha }}"
-          BASE_V="$(git show "$BASE:VERSION" 2>/dev/null || echo '')"
-          HEAD_V="$(git show "$HEAD:VERSION" 2>/dev/null || echo '')"
+          MERGE_BASE="$(git merge-base "$BASE" "$HEAD")"
+          BASE_V="$(git show "$BASE:VERSION" 2>/dev/null | tr -d '[:space:]' || echo '')"
+          MERGE_BASE_V="$(git show "$MERGE_BASE:VERSION" 2>/dev/null | tr -d '[:space:]' || echo '')"
+          HEAD_V="$(git show "$HEAD:VERSION" 2>/dev/null | tr -d '[:space:]' || echo '')"
 
-          if [ "$BASE_V" != "$HEAD_V" ]; then
-            BASE_V="$BASE_V" HEAD_V="$HEAD_V" python3 - <<'PYEOF'
+          CODE_CHANGED=0
+          # Docs-only changes are exempt; any code or packaging change must bump.
+          if git diff --name-only "$MERGE_BASE" "$HEAD" -- Sources/ scripts/ Tests/ Package.swift Package.resolved install.sh Assets/ | grep -q .; then
+            CODE_CHANGED=1
+          fi
+
+          if [ "$CODE_CHANGED" -eq 0 ] && [ "$MERGE_BASE_V" = "$HEAD_V" ]; then
+            echo "Docs-only change; VERSION bump not required."
+            exit 0
+          fi
+
+          if [ "$CODE_CHANGED" -eq 1 ] && [ "$MERGE_BASE_V" = "$HEAD_V" ]; then
+            echo "::error::Sources or packaging files changed but VERSION did not bump. Bump VERSION (at least patch) in this PR."
+            exit 1
+          fi
+
+          BASE_V="$BASE_V" HEAD_V="$HEAD_V" python3 - <<'PYEOF'
           import os, sys
 
           def parse_semver(raw: str) -> tuple[int, int, int]:
@@ -58,14 +75,4 @@ jobs:
                   )
                   sys.exit(1)
           PYEOF
-            echo "VERSION bumped: $BASE_V -> $HEAD_V"
-            exit 0
-          fi
-
-          # Docs-only changes are exempt; any code or packaging change must bump.
-          if git diff --name-only "$BASE" "$HEAD" -- Sources/ scripts/ Tests/ Package.swift Package.resolved install.sh Assets/ | grep -q .; then
-            echo "::error::Sources or packaging files changed but VERSION did not bump. Bump VERSION (at least patch) in this PR."
-            exit 1
-          fi
-
-          echo "Docs-only change; VERSION bump not required."
+          echo "VERSION bumped: $BASE_V -> $HEAD_V"
