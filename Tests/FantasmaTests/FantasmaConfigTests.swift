@@ -2,11 +2,28 @@ import XCTest
 @testable import Fantasma
 
 final class FantasmaConfigTests: XCTestCase {
-    private func writeTemp(_ text: String) -> String {
-        let path = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("fantasma-test-\(UUID().uuidString).conf")
-        try? text.write(toFile: path, atomically: true, encoding: .utf8)
-        return path
+    private var scratch: URL!
+
+    override func setUpWithError() throws {
+        scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fantasma-config-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let scratch {
+            try? FileManager.default.removeItem(at: scratch)
+        }
+    }
+
+    private func writeTemp(_ text: String, name: String = "fantasma-test-\(UUID().uuidString).conf") -> String {
+        let url = scratch.appendingPathComponent(name)
+        try? text.write(to: url, atomically: true, encoding: .utf8)
+        return url.path
+    }
+
+    private func missingPath(_ name: String = "does-not-exist-\(UUID().uuidString).conf") -> String {
+        scratch.appendingPathComponent(name).path
     }
 
     func testDefaultsMatchPlan() {
@@ -28,7 +45,7 @@ final class FantasmaConfigTests: XCTestCase {
 
     func testMissingFilesYieldDefaults() {
         XCTAssertEqual(
-            FantasmaConfigLoader.load(path: "/tmp/does-not-exist-fantasma.conf"),
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: missingPath()),
             FantasmaConfig()
         )
     }
@@ -48,7 +65,7 @@ final class FantasmaConfigTests: XCTestCase {
         copy_on_select = false
         font_family = JetBrains Mono
         """)
-        let config = FantasmaConfigLoader.load(path: path)
+        let config = FantasmaConfigLoader.load(path: path, ghosttyPath: missingPath())
         XCTAssertEqual(config.theme, "GruvboxDark")
         XCTAssertEqual(config.fontSize, 15)
         XCTAssertEqual(config.padding, 12)
@@ -72,13 +89,42 @@ final class FantasmaConfigTests: XCTestCase {
         """)
 
         let config = FantasmaConfigLoader.load(
-            path: "/tmp/does-not-exist-fantasma.conf",
+            path: missingPath(),
             ghosttyPath: ghostty
         )
         XCTAssertEqual(config.theme, "Catppuccin Mocha")
         XCTAssertEqual(config.fontSize, 16)
         XCTAssertEqual(config.padding, 10)
         XCTAssertEqual(config.copyOnSelect, false)
+    }
+
+    func testGhosttyPaddingImportDeterministicallyPrefersXOverY() {
+        let xFirst = writeTemp("""
+        window-padding-x = 14
+        window-padding-y = 4
+        """)
+        let yFirst = writeTemp("""
+        window-padding-y = 4
+        window-padding-x = 14
+        """)
+        let yOnly = writeTemp("""
+        window-padding-y = 18
+        """)
+
+        for _ in 0..<20 {
+            XCTAssertEqual(
+                FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: xFirst).padding,
+                14
+            )
+            XCTAssertEqual(
+                FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: yFirst).padding,
+                14
+            )
+        }
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: yOnly).padding,
+            18
+        )
     }
 
     func testFantasmaOverridesGhostty() {
@@ -93,23 +139,21 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(config.fontSize, 16)
     }
 
-    func testRealDefaultPathLoadsAndRestoresUserFile() throws {
-        // Regression: the tilde-prefixed default path must be expanded
-        // before reading (a dropped expandingTildeInPath silently yields
-        // defaults). Back up and restore any real user config around it.
-        let dir = NSHomeDirectory() + "/.config/fantasma"
-        let path = dir + "/fantasma.conf"
-        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        let backup = try? String(contentsOfFile: path, encoding: .utf8)
-        try "float_width = 777".write(toFile: path, atomically: true, encoding: .utf8)
-        defer {
-            if let backup {
-                try? backup.write(toFile: path, atomically: true, encoding: .utf8)
-            } else {
-                try? FileManager.default.removeItem(atPath: path)
-            }
-        }
-        XCTAssertEqual(FantasmaConfigLoader.load().floatWidth, 777)
+    func testDefaultTildePathResolvesAgainstInjectedHomeDirectory() throws {
+        // Regression: tilde-prefixed default paths must be expanded before
+        // reading without ever touching the developer's real ~/.config.
+        let fakeHome = scratch.appendingPathComponent("home")
+        let configDir = fakeHome.appendingPathComponent(".config/fantasma")
+        try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+        let configFile = configDir.appendingPathComponent("fantasma.conf")
+        try "float_width = 777\n".write(to: configFile, atomically: true, encoding: .utf8)
+
+        let loaded = FantasmaConfigLoader.load(homeDirectory: fakeHome.path)
+        XCTAssertEqual(loaded.floatWidth, 777)
+        XCTAssertEqual(
+            FantasmaConfigLoader.resolvePath(FantasmaConfigLoader.defaultPath, homeDirectory: fakeHome.path),
+            configFile.path
+        )
     }
 
     func testGhosttyDashKeysNormalizeToSnake() {
@@ -119,37 +163,37 @@ final class FantasmaConfigTests: XCTestCase {
 
     func testLinkUrlGateParses() {
         XCTAssertEqual(FantasmaConfig().linkUrl, true)
-        let off = FantasmaConfigLoader.load(path: writeTemp("link_url = false"))
+        let off = FantasmaConfigLoader.load(path: writeTemp("link_url = false"), ghosttyPath: missingPath())
         XCTAssertEqual(off.linkUrl, false)
         // Ghostty's `link-url` is NOT mapped onto the gate: upstream it
         // switches URL detection/underline off entirely, while this gate
         // only decides whether a click opens. Different semantics, so the
         // recognized-keys map drops it on purpose.
         let ghosttyLinkOff = FantasmaConfigLoader.load(
-            path: "/tmp/does-not-exist-fantasma.conf",
+            path: missingPath(),
             ghosttyPath: writeTemp("link-url = NO")
         )
         XCTAssertEqual(ghosttyLinkOff.linkUrl, true)
         // Unparseable values keep the default rather than silently disabling.
-        let garbage = FantasmaConfigLoader.load(path: writeTemp("link_url = sometimes"))
+        let garbage = FantasmaConfigLoader.load(path: writeTemp("link_url = sometimes"), ghosttyPath: missingPath())
         XCTAssertEqual(garbage.linkUrl, true)
     }
 
     func testRememberFrameParses() {
         XCTAssertEqual(FantasmaConfig().rememberFrame, true)
-        let off = FantasmaConfigLoader.load(path: writeTemp("remember_frame = false"))
+        let off = FantasmaConfigLoader.load(path: writeTemp("remember_frame = false"), ghosttyPath: missingPath())
         XCTAssertEqual(off.rememberFrame, false)
-        let quoted = FantasmaConfigLoader.load(path: writeTemp("remember_frame = \"false\""))
+        let quoted = FantasmaConfigLoader.load(path: writeTemp("remember_frame = \"false\""), ghosttyPath: missingPath())
         XCTAssertEqual(quoted.rememberFrame, false)
-        let garbage = FantasmaConfigLoader.load(path: writeTemp("remember_frame = sometimes"))
+        let garbage = FantasmaConfigLoader.load(path: writeTemp("remember_frame = sometimes"), ghosttyPath: missingPath())
         XCTAssertEqual(garbage.rememberFrame, true)
     }
 
     func testMenuBarIconDefaultsOnAndCanBeDisabled() {
         XCTAssertTrue(FantasmaConfig().menuBarIcon)
-        let off = FantasmaConfigLoader.load(path: writeTemp("menu_bar_icon = false"))
+        let off = FantasmaConfigLoader.load(path: writeTemp("menu_bar_icon = false"), ghosttyPath: missingPath())
         XCTAssertFalse(off.menuBarIcon)
-        let garbage = FantasmaConfigLoader.load(path: writeTemp("menu_bar_icon = sometimes"))
+        let garbage = FantasmaConfigLoader.load(path: writeTemp("menu_bar_icon = sometimes"), ghosttyPath: missingPath())
         XCTAssertTrue(garbage.menuBarIcon)
     }
 
@@ -161,10 +205,10 @@ final class FantasmaConfigTests: XCTestCase {
             [.posixPermissions: 0o000], ofItemAtPath: path
         )
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
-        let loaded = FantasmaConfigLoader.loadWithStatus(path: path)
+        let loaded = FantasmaConfigLoader.loadWithStatus(path: path, ghosttyPath: missingPath())
         XCTAssertEqual(loaded.primaryReadable, false)
         // A MISSING primary file is legitimate "use defaults" — readable.
-        let missing = FantasmaConfigLoader.loadWithStatus(path: "/tmp/does-not-exist-fantasma.conf")
+        let missing = FantasmaConfigLoader.loadWithStatus(path: missingPath(), ghosttyPath: missingPath())
         XCTAssertEqual(missing.primaryReadable, true)
         XCTAssertEqual(missing.config, FantasmaConfig())
     }
@@ -177,36 +221,50 @@ final class FantasmaConfigTests: XCTestCase {
 
           theme   =  SolarizedDark
         """)
-        let config = FantasmaConfigLoader.load(path: path)
+        let config = FantasmaConfigLoader.load(path: path, ghosttyPath: missingPath())
         XCTAssertEqual(config.theme, "SolarizedDark")
         XCTAssertEqual(config.fontSize, 13)
     }
 
-    func testBoolAndNumberValidation() {
-        let path = writeTemp("""
+    func testBoolAndNumberValidationMatchesOverlayMinimumSize() {
+        let invalid = writeTemp("""
         clear_on_open = FALSE
         copy_on_select = yes
         font_size = 0
         padding = -3
-        float_width = 0
+        float_width = 319
+        float_height = 179
         """)
-        let config = FantasmaConfigLoader.load(path: path)
-        XCTAssertEqual(config.clearOnOpen, false)
-        XCTAssertEqual(config.copyOnSelect, true)
-        XCTAssertEqual(config.fontSize, 13)
-        XCTAssertEqual(config.padding, 8)
-        XCTAssertEqual(config.floatWidth, nil)
+        let invalidResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalid, ghosttyPath: missingPath())
+        XCTAssertEqual(invalidResult.config.clearOnOpen, false)
+        XCTAssertEqual(invalidResult.config.copyOnSelect, true)
+        XCTAssertEqual(invalidResult.config.fontSize, 13)
+        XCTAssertEqual(invalidResult.config.padding, 8)
+        XCTAssertNil(invalidResult.config.floatWidth)
+        XCTAssertNil(invalidResult.config.floatHeight)
+        XCTAssertEqual(invalidResult.diagnostics.map(\.key), ["font_size", "padding", "float_width", "float_height"])
+
+        let atMinimum = writeTemp("""
+        float_width = 320
+        float_height = 180
+        """)
+        let validResult = FantasmaConfigLoader.loadWithDiagnostics(path: atMinimum, ghosttyPath: missingPath())
+        XCTAssertTrue(validResult.diagnostics.isEmpty)
+        XCTAssertEqual(validResult.config.floatWidth, 320)
+        XCTAssertEqual(validResult.config.floatHeight, 180)
     }
 
     func testDefaultTemplateTextAndEnsureDefaultFileUses560x360() throws {
         let template = FantasmaConfigLoader.defaultTemplateText()
         XCTAssertTrue(template.contains("# float_width = 560"))
         XCTAssertTrue(template.contains("# float_height = 360"))
+        XCTAssertTrue(template.contains("# hotkey = "))
+        XCTAssertTrue(template.contains("# font_family = "))
+        XCTAssertTrue(template.contains("# theme_light = "))
+        XCTAssertTrue(template.contains("# theme_dark = "))
 
-        let dir = (NSTemporaryDirectory() as NSString)
-            .appendingPathComponent("fantasma-default-\(UUID().uuidString)")
+        let dir = scratch.appendingPathComponent("default-\(UUID().uuidString)").path
         let path = (dir as NSString).appendingPathComponent("fantasma.conf")
-        defer { try? FileManager.default.removeItem(atPath: dir) }
 
         let url = try FantasmaConfigLoader.ensureDefaultFile(path: path)
         XCTAssertEqual(url.path, path)
@@ -216,6 +274,71 @@ final class FantasmaConfigTests: XCTestCase {
         try "theme = Nord\n".write(toFile: path, atomically: true, encoding: .utf8)
         _ = try FantasmaConfigLoader.ensureDefaultFile(path: path)
         XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "theme = Nord\n")
+    }
+
+    func testUncommentingDefaultTemplateProducesZeroDiagnostics() {
+        let template = FantasmaConfigLoader.defaultTemplateText()
+        var uncommentedKeyLines = 0
+        let uncommented = template
+            .split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+            .map { rawLine -> String in
+                let line = String(rawLine)
+                if line.hasPrefix("# "), line.contains("=") {
+                    uncommentedKeyLines += 1
+                    return String(line.dropFirst(2))
+                }
+                return line
+            }
+            .joined(separator: "\n")
+
+        XCTAssertGreaterThanOrEqual(uncommentedKeyLines, 18)
+        let path = writeTemp(uncommented)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
+        XCTAssertTrue(result.primaryReadable)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertEqual(result.config.theme, "Dracula")
+        XCTAssertEqual(result.config.themeLight, "Solarized Light")
+        XCTAssertEqual(result.config.themeDark, "Dracula")
+        XCTAssertEqual(result.config.fontSize, 13)
+        XCTAssertEqual(result.config.fontFamily, "Menlo")
+        XCTAssertEqual(result.config.padding, 8)
+        XCTAssertEqual(result.config.hotkey, "cmd+grave")
+        XCTAssertEqual(result.config.floatWidth, 560)
+        XCTAssertEqual(result.config.floatHeight, 360)
+        XCTAssertEqual(result.config.floatX, 200)
+        XCTAssertEqual(result.config.floatY, 110)
+        XCTAssertEqual(result.config.command, "/bin/zsh")
+    }
+
+    func testHotkeyValidationInConfigDiagnostics() {
+        let invalid = writeTemp("""
+        hotkey = hyper+q
+        hotkey = cmd++grave
+        """)
+        let invalidResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalid, ghosttyPath: missingPath())
+        XCTAssertEqual(invalidResult.config.hotkey, "")
+        XCTAssertEqual(invalidResult.diagnostics.count, 2)
+        XCTAssertEqual(invalidResult.diagnostics[0].kind, .invalidValue)
+        XCTAssertEqual(invalidResult.diagnostics[0].key, "hotkey")
+        XCTAssertEqual(invalidResult.diagnostics[0].line, 1)
+        XCTAssertEqual(invalidResult.diagnostics[1].kind, .invalidValue)
+        XCTAssertEqual(invalidResult.diagnostics[1].key, "hotkey")
+        XCTAssertEqual(invalidResult.diagnostics[1].line, 2)
+
+        let valid = writeTemp("hotkey = ctrl+shift+space\n")
+        let validResult = FantasmaConfigLoader.loadWithDiagnostics(path: valid, ghosttyPath: missingPath())
+        XCTAssertTrue(validResult.diagnostics.isEmpty)
+        XCTAssertEqual(validResult.config.hotkey, "ctrl+shift+space")
+
+        let emptyBare = writeTemp("hotkey =\n")
+        let emptyBareResult = FantasmaConfigLoader.loadWithDiagnostics(path: emptyBare, ghosttyPath: missingPath())
+        XCTAssertTrue(emptyBareResult.diagnostics.isEmpty)
+        XCTAssertEqual(emptyBareResult.config.hotkey, "")
+
+        let emptyQuoted = writeTemp("hotkey = \"\"\n")
+        let emptyQuotedResult = FantasmaConfigLoader.loadWithDiagnostics(path: emptyQuoted, ghosttyPath: missingPath())
+        XCTAssertTrue(emptyQuotedResult.diagnostics.isEmpty)
+        XCTAssertEqual(emptyQuotedResult.config.hotkey, "")
     }
 
     func testLoadWithDiagnosticsTracksLineNumbersAndPreservesFallbacks() {
@@ -233,11 +356,12 @@ final class FantasmaConfigTests: XCTestCase {
         unknown_key = foo
         font_size = 0
         padding = -1
-        float_width = 199
-        float_height = 149
+        float_width = 319
+        float_height = 179
         float_x = nope
         clear_on_open = maybe
         copy_on_select = false
+        hotkey = cmd++grave
         """)
 
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
@@ -251,10 +375,11 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(result.config.floatX)
         XCTAssertEqual(result.config.clearOnOpen, true)
         XCTAssertEqual(result.config.copyOnSelect, false)
+        XCTAssertEqual(result.config.hotkey, "")
 
         // Line numbers are 1-based and count blank lines and comments;
         // unknown Ghostty directives produce no diagnostics.
-        XCTAssertEqual(result.diagnostics.count, 10)
+        XCTAssertEqual(result.diagnostics.count, 11)
         XCTAssertEqual(result.diagnostics[0].kind, .missingSeparator)
         XCTAssertEqual(result.diagnostics[0].line, 3)
         XCTAssertEqual(result.diagnostics[1].kind, .emptyKey)
@@ -283,6 +408,9 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(result.diagnostics[9].kind, .invalidValue)
         XCTAssertEqual(result.diagnostics[9].line, 12)
         XCTAssertEqual(result.diagnostics[9].key, "clear_on_open")
+        XCTAssertEqual(result.diagnostics[10].kind, .invalidValue)
+        XCTAssertEqual(result.diagnostics[10].line, 14)
+        XCTAssertEqual(result.diagnostics[10].key, "hotkey")
     }
 
     func testLoadWithDiagnosticsReportsUnreadablePrimaryFile() throws {
@@ -290,7 +418,7 @@ final class FantasmaConfigTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: path) }
 
-        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
         XCTAssertFalse(result.primaryReadable)
         XCTAssertEqual(result.config, FantasmaConfig())
         XCTAssertEqual(result.diagnostics.count, 1)
@@ -301,7 +429,7 @@ final class FantasmaConfigTests: XCTestCase {
     func testCommandParsesFromFantasmaAndGhosttyConfigs() {
         let ghostty = writeTemp("command = /usr/bin/env bash\n")
         let fromGhostty = FantasmaConfigLoader.load(
-            path: "/tmp/does-not-exist-fantasma.conf",
+            path: missingPath(),
             ghosttyPath: ghostty
         )
         XCTAssertEqual(fromGhostty.command, "/usr/bin/env bash")

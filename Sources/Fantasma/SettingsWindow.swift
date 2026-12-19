@@ -90,6 +90,7 @@ private struct SettingsForm: View {
     private func save() {
         do {
             try FantasmaConfigLoader.saveSettings(values.changes(from: initial))
+            error = nil
             onSave()
         } catch {
             self.error = error.localizedDescription

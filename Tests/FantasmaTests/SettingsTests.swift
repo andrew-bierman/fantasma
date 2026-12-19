@@ -9,7 +9,7 @@ final class SettingsTests: XCTestCase {
         let path = directory.appendingPathComponent("fantasma.conf")
         let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
         try FantasmaConfigLoader.saveSettings(["menu-bar-icon": "true"], path: path.path)
-        XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), "menu-bar-icon = true\n")
+        XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), "menu_bar_icon = true\n")
         try """
         # My config
         theme = Dracula
@@ -39,7 +39,7 @@ final class SettingsTests: XCTestCase {
         # Keep this note
         future-key = leave me
         font-size = 18
-        menu-bar-icon = false
+        menu_bar_icon = false
 
         """)
         let loaded = FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path)
@@ -54,25 +54,133 @@ final class SettingsTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let bytes = Data([0xFF, 0xFE, 0x80])
         try bytes.write(to: file)
-        XCTAssertThrowsError(try FantasmaConfigLoader.saveSettings(["menu-bar-icon": "false"], path: file.path))
+        XCTAssertThrowsError(try FantasmaConfigLoader.saveSettings(["menu_bar_icon": "false"], path: file.path))
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
     func testInvalidGeometryAndShortcutDoNotProduceEdits() throws {
         let original = SettingsValues(FantasmaConfig())
         var edited = original
-        edited.width = "199"
+        edited.width = "319"
         XCTAssertThrowsError(try edited.changes(from: original))
-        edited.width = "800"
+        edited.width = "320"
+        edited.height = "179"
+        XCTAssertThrowsError(try edited.changes(from: original))
+        edited.height = "180"
         edited.x = "10"
         XCTAssertThrowsError(try edited.changes(from: original))
         edited.y = "12"
         edited.hotkey = "bad binding"
         XCTAssertThrowsError(try edited.changes(from: original))
+        edited.hotkey = "cmd++grave"
+        XCTAssertThrowsError(try edited.changes(from: original))
         edited.hotkey = "cmd+grave"
         XCTAssertEqual(try edited.changes(from: original), [
-            "hotkey": "cmd+grave", "float-width": "800", "float-x": "10", "float-y": "12",
+            "hotkey": "cmd+grave",
+            "float_width": "320",
+            "float_height": "180",
+            "float_x": "10",
+            "float_y": "12",
         ])
+    }
+
+    func testNewlineSanitizationPreventsConfigDirectiveInjection() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let original = SettingsValues(FantasmaConfig())
+        var badHotkey = original
+        badHotkey.hotkey = "cmd+grave\nmenu_bar_icon = false"
+        XCTAssertThrowsError(try badHotkey.changes(from: original))
+
+        var multilineCommand = original
+        multilineCommand.command = "echo hi\nmenu_bar_icon = false\r\nclear_on_open = false"
+        let changes = try multilineCommand.changes(from: original)
+        XCTAssertEqual(changes, ["command": "echo hi menu_bar_icon = false clear_on_open = false"])
+        try FantasmaConfigLoader.saveSettings(changes, path: path.path)
+
+        // Direct saveSettings callers are also sanitized against embedded CR/LF.
+        try FantasmaConfigLoader.saveSettings(
+            ["theme": "Nord\r\nremember_frame = false"],
+            path: path.path
+        )
+
+        let raw = try String(contentsOf: path, encoding: .utf8)
+        XCTAssertFalse(raw.contains("\nmenu_bar_icon = false"))
+        XCTAssertFalse(raw.contains("\nclear_on_open = false"))
+        XCTAssertFalse(raw.contains("\nremember_frame = false"))
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertTrue(result.config.menuBarIcon)
+        XCTAssertTrue(result.config.clearOnOpen)
+        XCTAssertTrue(result.config.rememberFrame)
+        XCTAssertEqual(result.config.command, "echo hi menu_bar_icon = false clear_on_open = false")
+        XCTAssertEqual(result.config.theme, "Nord remember_frame = false")
+    }
+
+    func testSavingDeduplicatesRepeatedActiveKeysAndPreservesComments() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        try """
+        # Header comment
+        float-width = 400
+        # float_width = 560
+        theme = Dracula
+        float_width = 500
+        menu-bar-icon = true
+        menu_bar_icon = false
+
+        """.write(to: path, atomically: true, encoding: .utf8)
+
+        try FantasmaConfigLoader.saveSettings(
+            ["float_width": "640", "menu_bar_icon": "true"],
+            path: path.path
+        )
+
+        XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), """
+        # Header comment
+        # float_width = 560
+        theme = Dracula
+        float_width = 640
+        menu_bar_icon = true
+
+        """)
+    }
+
+    func testKeepShellRememberFrameAndHeightRoundTrip() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+        XCTAssertFalse(original.keepShell)
+        XCTAssertTrue(original.rememberFrame)
+        XCTAssertEqual(original.height, "")
+
+        var edited = original
+        edited.keepShell = true
+        edited.rememberFrame = false
+        edited.height = "420"
+
+        let changes = try edited.changes(from: original)
+        XCTAssertEqual(changes, [
+            "clear_on_open": "false",
+            "remember_frame": "false",
+            "float_height": "420",
+        ])
+
+        try FantasmaConfigLoader.saveSettings(changes, path: path.path)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(result.diagnostics.isEmpty)
+        let reloaded = SettingsValues(result.config)
+        XCTAssertEqual(reloaded, edited)
     }
 
     func testSavingAndClearingCommand() throws {

@@ -28,7 +28,9 @@ enum HotkeyParser {
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return .disabled }
         var modifiers: UInt32 = 0
-        var tokens = trimmed.lowercased().split(separator: "+").map(String.init)
+        var tokens = trimmed.lowercased()
+            .split(separator: "+", omittingEmptySubsequences: false)
+            .map(String.init)
         guard let keyToken = tokens.popLast(), !keyToken.isEmpty else {
             return .invalid(trimmed)
         }
