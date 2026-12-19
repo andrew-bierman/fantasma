@@ -203,4 +203,31 @@ final class SettingsTests: XCTestCase {
         try FantasmaConfigLoader.saveSettings(cleared.changes(from: savedValues), path: path.path)
         XCTAssertNil(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path).command)
     }
+
+    func testQuotedCommandRoundTripsLosslesslyThroughSettings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let commands = [
+            #""/Users/me/My Scripts/start.sh""#,
+            "'/Users/me/My Scripts/start.sh'",
+            #""/path/a" "/path/b""#,
+            #"echo "hello \"world\"""#,
+            #""/bin/sh" -c "echo a\\b""#,
+        ]
+
+        for command in commands {
+            let original = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+            var edited = original
+            edited.command = command
+            try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path.path)
+
+            let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+            XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics for \(command): \(result.diagnostics)")
+            XCTAssertEqual(result.config.command, command)
+            XCTAssertEqual(SettingsValues(result.config).command, command)
+        }
+    }
 }
