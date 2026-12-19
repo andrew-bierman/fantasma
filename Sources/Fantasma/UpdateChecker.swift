@@ -9,9 +9,10 @@ struct FantasmaVersion: Comparable, CustomStringConvertible, Sendable {
         let value = raw.hasPrefix("v") ? String(raw.dropFirst()) : raw
         let parts = value.split(separator: ".", omittingEmptySubsequences: false)
         guard parts.count == 3,
-              let major = Int(parts[0]), major >= 0,
-              let minor = Int(parts[1]), minor >= 0,
-              let patch = Int(parts[2]), patch >= 0 else { return nil }
+              parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }),
+              let major = Int(parts[0]),
+              let minor = Int(parts[1]),
+              let patch = Int(parts[2]) else { return nil }
         self.major = major
         self.minor = minor
         self.patch = patch
@@ -26,7 +27,7 @@ struct FantasmaVersion: Comparable, CustomStringConvertible, Sendable {
     }
 }
 
-enum UpdateCheckResult {
+enum UpdateCheckResult: Sendable {
     case current
     case available(UpdateRelease)
 }
@@ -40,7 +41,7 @@ struct UpdateRelease: Sendable {
 enum UpdateChecker {
     private static let latestReleaseURL = URL(string: "https://api.github.com/repos/andrew-bierman/fantasma/releases/latest")!
 
-    enum CheckError: LocalizedError {
+    enum CheckError: LocalizedError, Equatable {
         case invalidResponse
         case invalidVersion
         case missingArchive
@@ -80,12 +81,16 @@ enum UpdateChecker {
         return .available(UpdateRelease(version: latest, archiveURL: url, sha256: sha256))
     }
 
-    static func check(currentVersion: String) async throws -> UpdateCheckResult {
+    static func check(
+        currentVersion: String,
+        fetch: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await URLSession.shared.data(for: $0) }
+    ) async throws -> UpdateCheckResult {
         var request = URLRequest(url: latestReleaseURL)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Fantasma-update-check", forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 8
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await fetch(request)
         guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
             throw CheckError.invalidResponse
         }
