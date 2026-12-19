@@ -45,4 +45,59 @@ enum OverlayGeometry {
             height: size.height
         )
     }
+
+    /// Keeps `frame` on its best-intersecting connected screen clamped into
+    /// that screen's `visibleFrame`, or moves and clamps it into
+    /// `preferredVisibleFrame` when completely off-screen or disconnected.
+    static func clampedFrame(
+        _ frame: NSRect,
+        visibleFrames: [NSRect],
+        preferredVisibleFrame: NSRect
+    ) -> NSRect {
+        var bestScreen: NSRect?
+        var bestArea: CGFloat = 0
+        for candidate in visibleFrames {
+            let overlap = frame.intersection(candidate)
+            guard !overlap.isNull, !overlap.isEmpty else { continue }
+            let area = overlap.width * overlap.height
+            if area > bestArea {
+                bestArea = area
+                bestScreen = candidate
+            }
+        }
+        let target = bestScreen ?? preferredVisibleFrame
+        let width = min(max(0, frame.width), max(0, target.width))
+        let height = min(max(0, frame.height), max(0, target.height))
+        let maxOriginX = target.maxX - width
+        let maxOriginY = target.maxY - height
+        return NSRect(
+            x: min(max(frame.minX, target.minX), maxOriginX),
+            y: min(max(frame.minY, target.minY), maxOriginY),
+            width: width,
+            height: height
+        )
+    }
+
+    /// Computes a one-shot frame override (`+toggle-float --width/--height/--x/--y`)
+    /// relative to `visibleFrame`, preserving unspecified axes from `current`
+    /// while clamping size to `[minimumSize, visibleFrame.size]` and origin
+    /// fully inside `visibleFrame`.
+    static func oneShotFrame(
+        current: NSRect,
+        override oneShot: FloatFrameState,
+        visibleFrame: NSRect
+    ) -> NSRect {
+        var size = current.size
+        if let width = oneShot.width { size.width = CGFloat(width) }
+        if let height = oneShot.height { size.height = CGFloat(height) }
+        size.width = min(max(size.width, minimumSize.width), visibleFrame.width)
+        size.height = min(max(size.height, minimumSize.height), visibleFrame.height)
+
+        var origin = current.origin
+        if let x = oneShot.x { origin.x = visibleFrame.minX + CGFloat(x) }
+        if let y = oneShot.y { origin.y = visibleFrame.maxY - CGFloat(y) - size.height }
+        origin.x = min(max(origin.x, visibleFrame.minX), visibleFrame.maxX - size.width)
+        origin.y = min(max(origin.y, visibleFrame.minY), visibleFrame.maxY - size.height)
+        return NSRect(origin: origin, size: size)
+    }
 }
