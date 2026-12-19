@@ -182,7 +182,8 @@ final class LastWorkingDirectoryTests: XCTestCase {
         let surface = freshID()
         tracker.activate(surface)
 
-        for invalid in ["//", "///", "/.", "/..", "/tmp/a\0b"] {
+        let invalidPaths = ["//", "///", "/.", "/..", "/./.", "/a/..", "/tmp/a\0b"]
+        for invalid in invalidPaths {
             tracker.record(surface, directory: invalid)
             XCTAssertNil(tracker.current, "Expected '\(invalid)' to be rejected")
             XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
@@ -191,7 +192,7 @@ final class LastWorkingDirectoryTests: XCTestCase {
         // Invalid reports must not clobber a previously recorded valid directory.
         let validDir = try makeDirectory("valid")
         tracker.record(surface, directory: validDir)
-        for invalid in ["//", "/.", "/..", "/tmp/a\0b"] {
+        for invalid in invalidPaths {
             tracker.record(surface, directory: invalid)
         }
         XCTAssertEqual(tracker.current, validDir)
