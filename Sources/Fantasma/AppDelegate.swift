@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var gate = SummonGate()
     private var activationRetry: DispatchWorkItem?
     private var armHold: DispatchWorkItem?
+    private var summonGeneration: UInt64 = 0
     private var focusGeneration: UInt64 = 0
     private var lsReopenFired = false
     private var finalActivationRetryUsed = false
@@ -748,6 +749,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func show(oneShotFrame: FloatFrameState? = nil) {
         guard let window else { return }
+        summonGeneration &+= 1
+        let generation = summonGeneration
         gate.showRequested()
         cancelSummonTimers()
         finalActivationRetryUsed = false
@@ -762,7 +765,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         fantasmaLog("show: window presented")
         DispatchQueue.main.async { [weak self] in
-            guard let self, let window = self.window, window.isVisible else { return }
+            guard let self,
+                  self.summonGeneration == generation,
+                  let window = self.window,
+                  window.isVisible else { return }
             if self.surface == nil {
                 self.attachSurface(
                     to: window,
@@ -771,7 +777,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             self.focusContent()
             fantasmaLog("show: surface attached")
-            self.activateAttempt()
+            self.activateAttempt(generation: generation)
         }
     }
 
@@ -800,13 +806,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Fight for focus until it actually sticks, instead of assuming a fixed
     /// latch is long enough: launch activation and WM focus bounce can both
     /// arrive later than any constant we pick.
-    private func activateAttempt() {
-        guard let window, !gate.dismissed else { return }
+    private func activateAttempt(generation: UInt64? = nil) {
+        let generation = generation ?? summonGeneration
+        guard summonGeneration == generation, let window, !gate.dismissed else { return }
         NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
         switch gate.activationCheck(isActive: NSApp.isActive, isKey: window.isKeyWindow) {
         case .focused:
             fantasmaLog("activation focused — arm hold starts")
-            scheduleArmHold()
+            scheduleArmHold(generation: generation)
         case .retry:
             fantasmaLog("activation retry in \(Self.retryDelay(for: gate.attemptsLeft))s (\(gate.attemptsLeft) left)")
             // NSApp.activate is refused outright on modern macOS unless the
@@ -821,7 +829,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     NSWorkspace.shared.open(appURL)
                 }
             }
-            let work = DispatchWorkItem { [weak self] in self?.activateAttempt() }
+            activationRetry?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.summonGeneration == generation else { return }
+                self.activationRetry = nil
+                self.activateAttempt(generation: generation)
+            }
             activationRetry = work
             DispatchQueue.main.asyncAfter(
                 deadline: .now() + Self.retryDelay(for: gate.attemptsLeft),
@@ -829,17 +842,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             )
         case .gaveUp:
             fantasmaLog("activation gave up: active=\(NSApp.isActive) key=\(window.isKeyWindow)")
-            oneFinalActivationRetry()
+            oneFinalActivationRetry(generation: generation)
         }
     }
 
     /// Give-up must never end as "visible but dead": one bounded re-arm —
     /// WM focus bounce usually settles within a beat. Used once per summon.
-    private func oneFinalActivationRetry() {
-        guard !finalActivationRetryUsed else { return }
+    private func oneFinalActivationRetry(generation: UInt64) {
+        guard summonGeneration == generation, !finalActivationRetryUsed else { return }
         finalActivationRetryUsed = true
         gate.grantRetry()
-        let work = DispatchWorkItem { [weak self] in self?.activateAttempt() }
+        activationRetry?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.summonGeneration == generation else { return }
+            self.activationRetry = nil
+            self.activateAttempt(generation: generation)
+        }
         activationRetry = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
@@ -850,14 +868,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         attemptsLeft >= SummonGate().maxAttempts - 1 ? 0.07 : 0.25
     }
 
-    private func scheduleArmHold() {
+    private func scheduleArmHold(generation: UInt64) {
+        armHold?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, let window = self.window else { return }
+            guard let self, self.summonGeneration == generation else { return }
+            self.armHold = nil
+            guard let window = self.window else { return }
             if self.gate.holdElapsed(isActive: NSApp.isActive, isKey: window.isKeyWindow) {
                 fantasmaLog("armed")
             } else {
                 fantasmaLog("focus lost mid-hold — re-attempting")
-                self.activateAttempt()
+                self.activateAttempt(generation: generation)
             }
         }
         armHold = work
@@ -913,6 +934,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func hide() {
         // Dismiss the gate first: orderOut fires didResignKey, and an
         // armed gate would route that into a re-summon fight.
+        summonGeneration &+= 1
         focusGeneration &+= 1
         cancelSummonTimers()
         gate.hid()

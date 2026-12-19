@@ -56,6 +56,7 @@ struct SummonGate {
             holdingFocus = true
             return .focused
         }
+        holdingFocus = false
         guard attemptsLeft > 0 else { return .gaveUp }
         attemptsLeft -= 1
         return .retry
