@@ -71,7 +71,7 @@ final class FindBarController: NSObject {
         field.isBordered = false
         field.isBezeled = false
         field.drawsBackground = false
-        field.textColor = .white
+        field.textColor = .labelColor
         field.lineBreakMode = .byTruncatingHead
         field.translatesAutoresizingMaskIntoConstraints = false
         panel.addSubview(field)

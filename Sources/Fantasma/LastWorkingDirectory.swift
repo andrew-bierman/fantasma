@@ -17,6 +17,10 @@ struct LastWorkingDirectory {
 
     private var directories: [ObjectIdentifier: String] = [:]
     private var active: ObjectIdentifier?
+    /// Last directory reported by an active surface, retained across surface
+    /// teardown (e.g. float hide under `clear_on_open = true`) so the next
+    /// summon still inherits where the user last was.
+    private var lastKnown: String?
 
     init(fallback: String = NSHomeDirectory()) {
         self.fallback = fallback
@@ -29,38 +33,48 @@ struct LastWorkingDirectory {
     mutating func record(_ surface: ObjectIdentifier, directory: String) {
         guard directory.hasPrefix("/"), directory.count > 1 else { return }
         directories[surface] = directory
+        if active == surface {
+            lastKnown = directory
+        }
     }
 
     /// Marks a surface active (its window became key, or the float was
     /// summoned); its last reported directory is what new shells inherit.
     mutating func activate(_ surface: ObjectIdentifier) {
         active = surface
-    }
-
-    /// Forgets a dead surface so its identifier and path are not retained
-    /// for the rest of the process.
-    mutating func remove(_ surface: ObjectIdentifier) {
-        directories[surface] = nil
-        if active == surface {
-            active = nil
+        if let directory = directories[surface] {
+            lastKnown = directory
         }
     }
 
-    /// The directory of the most recently active surface, if it reported
+    /// Forgets a dead surface so its identifier and path are not retained
+    /// for the rest of the process, while keeping `lastKnown` for the next
+    /// summon if this surface was active.
+    mutating func remove(_ surface: ObjectIdentifier) {
+        if active == surface {
+            if let directory = directories[surface] {
+                lastKnown = directory
+            }
+            active = nil
+        }
+        directories[surface] = nil
+    }
+
+    /// The directory of the most recently active live surface, if it reported
     /// one. Tests and app code both read through `spawnDirectory`.
     var current: String? {
         active.flatMap { directories[$0] }
     }
 
     /// Where the next shell should spawn: the active surface's directory
-    /// when it still exists on disk (a shell can report a path that was
-    /// deleted since, and spawning into a missing directory would fail the
-    /// surface), else the fallback.
+    /// when it still exists on disk, else the last known active directory
+    /// (preserved across float teardown under `clear_on_open`), else the
+    /// fallback.
     func spawnDirectory(fileManager: FileManager = .default) -> String {
-        if let path = current {
+        for candidate in [current, lastKnown].compactMap({ $0 }) {
             var isDirectory: ObjCBool = false
-            if fileManager.fileExists(atPath: path, isDirectory: &isDirectory), isDirectory.boolValue {
-                return path
+            if fileManager.fileExists(atPath: candidate, isDirectory: &isDirectory), isDirectory.boolValue {
+                return candidate
             }
         }
         return fallback

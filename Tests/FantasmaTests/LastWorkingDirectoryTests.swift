@@ -93,14 +93,52 @@ final class LastWorkingDirectoryTests: XCTestCase {
         XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
     }
 
-    func testRemoveDropsSurfaceAndClearsActivation() {
+    func testRemoveDropsSurfaceAndPreservesLastKnownForSpawn() throws {
         var tracker = LastWorkingDirectory(fallback: "/Users/x")
         let surface = freshID()
-        tracker.record(surface, directory: "/tmp/build")
+        let directory = try makeDirectory("removed")
+        tracker.record(surface, directory: directory)
         tracker.activate(surface)
         tracker.remove(surface)
         XCTAssertNil(tracker.current)
+        XCTAssertEqual(tracker.spawnDirectory(), directory)
+    }
+
+    func testRemovedSurfacePreservedDirectoryFallsBackWhenDeleted() throws {
+        let doomed = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fantasma-lwd-removed-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: doomed, withIntermediateDirectories: true)
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let surface = freshID()
+        tracker.activate(surface)
+        tracker.record(surface, directory: doomed.path)
+        tracker.remove(surface)
+        XCTAssertNil(tracker.current)
+        XCTAssertEqual(tracker.spawnDirectory(), doomed.path)
+        try FileManager.default.removeItem(at: doomed)
         XCTAssertEqual(tracker.spawnDirectory(), "/Users/x")
+    }
+
+    func testNewActiveSurfaceReplacesPreservedDirectoryOnceItReports() throws {
+        var tracker = LastWorkingDirectory(fallback: "/Users/x")
+        let first = freshID()
+        let second = freshID()
+        let dir1 = try makeDirectory("first")
+        let dir2 = try makeDirectory("second")
+
+        tracker.activate(first)
+        tracker.record(first, directory: dir1)
+        tracker.remove(first)
+        XCTAssertEqual(tracker.spawnDirectory(), dir1)
+
+        // New surface activated before its first OSC 7 report still inherits dir1.
+        tracker.activate(second)
+        XCTAssertEqual(tracker.spawnDirectory(), dir1)
+
+        // Once the new surface reports dir2 and tears down, dir2 becomes lastKnown.
+        tracker.record(second, directory: dir2)
+        tracker.remove(second)
+        XCTAssertEqual(tracker.spawnDirectory(), dir2)
     }
 
     func testRemoveKeepsOtherSurfaceActive() {

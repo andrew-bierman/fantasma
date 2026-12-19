@@ -70,6 +70,7 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         surface.fitToSize()
         window.center()
         window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
         surface.focus()
     }
 

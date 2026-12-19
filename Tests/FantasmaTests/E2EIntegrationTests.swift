@@ -59,10 +59,13 @@ final class E2EIntegrationTests: XCTestCase {
         cwdTracker.activate(surfaceID)
         cwdTracker.record(surfaceID, directory: dir.path)
 
-        // Dismiss on focus loss
+        // Dismiss on focus loss (clear_on_open = true tears down the float surface)
         XCTAssertEqual(gate.focusLost(), .hide)
+        gate.hid()
+        cwdTracker.remove(surfaceID)
+        XCTAssertNil(cwdTracker.current)
 
-        // Re-summon spawns or resumes in the recorded directory
+        // Re-summon spawns in the preserved directory despite surface teardown
         gate.showRequested()
         XCTAssertEqual(cwdTracker.spawnDirectory(), dir.path)
     }
