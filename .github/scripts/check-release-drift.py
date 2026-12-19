@@ -13,9 +13,9 @@ import urllib.request
 
 
 def parse_semver(raw: str) -> tuple[int, int, int]:
-    cleaned = raw.strip().lstrip("v")
+    cleaned = raw.strip().removeprefix("v")
     parts = cleaned.split(".")
-    if len(parts) != 3 or not all(p.isdigit() for p in parts):
+    if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
         raise ValueError(f"Invalid semver: {raw!r}")
     return (int(parts[0]), int(parts[1]), int(parts[2]))
 
@@ -112,7 +112,7 @@ def run_self_test() -> None:
     stale = (now - timedelta(days=8)).isoformat().replace("+00:00", "Z")
 
     def make_release(tag: str, published_at: str, include_sha: bool = True) -> dict:
-        v = tag.lstrip("v")
+        v = tag.removeprefix("v")
         assets = [{"name": f"Fantasma-{v}-arm64.zip", "browser_download_url": "https://example.invalid/z"}]
         if include_sha:
             assets.append({"name": f"Fantasma-{v}-arm64.zip.sha256", "browser_download_url": "https://example.invalid/s"})
@@ -139,6 +139,15 @@ def run_self_test() -> None:
         assert "missing asset" in str(exc)
     else:
         raise AssertionError("Expected missing .sha256 asset to fail")
+
+    # Malformed semver strings (duplicate 'v' prefix, non-ASCII digits) fail
+    for invalid in ("vv0.4.19", "0.4.²", "0.4.١", "0.4", "0.4.19.1", ""):
+        try:
+            parse_semver(invalid)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"Expected parse_semver({invalid!r}) to fail")
 
 
 def main() -> int:

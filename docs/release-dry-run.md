@@ -54,6 +54,7 @@ codesign --verify --deep --strict --verbose=2 "$APP"
 | `CFBundlePackageType` | `APPL` |
 | `CFBundleShortVersionString` | `${VERSION}` |
 | `CFBundleVersion` | `${VERSION}` |
+| `LSMinimumSystemVersion` | `14.0` |
 | `LSUIElement` | `true` |
 | `NSAppSleepDisabled` | `true` |
 
@@ -111,6 +112,8 @@ scripts/build-app.sh
 scripts/release.sh --dry-run
 codesign --verify --deep --strict Fantasma.app
 ```
+
+`scripts/release.sh --dry-run` stages the app bundle in a temporary directory under `${TMPDIR:-$HOME/.cache/fantasma/tmp}` (cleaned up on exit) and writes `Fantasma-<version>-arm64.zip` and `Fantasma-<version>-arm64.zip.sha256` to `${FANTASMA_RELEASE_DIR:-$HOME/.cache/fantasma/releases}` without tagging, publishing, or touching a Homebrew tap checkout (tap updates only run when `FANTASMA_TAP_DIR` points to a clean `main` checkout).
 
 If you also run `scripts/notarize.sh` locally, verify distribution acceptance and stapling afterward:
 

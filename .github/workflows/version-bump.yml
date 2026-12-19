@@ -28,13 +28,43 @@ jobs:
           HEAD_V="$(git show "$HEAD:VERSION" 2>/dev/null || echo '')"
 
           if [ "$BASE_V" != "$HEAD_V" ]; then
+            BASE_V="$BASE_V" HEAD_V="$HEAD_V" python3 - <<'PYEOF'
+          import os, sys
+
+          def parse_semver(raw: str) -> tuple[int, int, int]:
+              parts = raw.strip().split(".")
+              if len(parts) != 3 or not all(p.isascii() and p.isdigit() for p in parts):
+                  raise ValueError(raw)
+              return (int(parts[0]), int(parts[1]), int(parts[2]))
+
+          base_v = os.environ["BASE_V"].strip()
+          head_v = os.environ["HEAD_V"].strip()
+          try:
+              head_tuple = parse_semver(head_v)
+          except ValueError:
+              print(f"::error::VERSION '{head_v}' is not valid semver (expected X.Y.Z).", file=sys.stderr)
+              sys.exit(1)
+
+          if base_v:
+              try:
+                  base_tuple = parse_semver(base_v)
+              except ValueError:
+                  print(f"::error::Base VERSION '{base_v}' is not valid semver (expected X.Y.Z).", file=sys.stderr)
+                  sys.exit(1)
+              if head_tuple <= base_tuple:
+                  print(
+                      f"::error::VERSION must strictly increase ({base_v} -> {head_v}).",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+          PYEOF
             echo "VERSION bumped: $BASE_V -> $HEAD_V"
             exit 0
           fi
 
-          # Docs-only changes are exempt; any code change must bump.
-          if git diff --name-only "$BASE" "$HEAD" -- Sources/ scripts/ Tests/ Package.swift | grep -q .; then
-            echo "::error::Sources changed but VERSION did not bump. Bump VERSION (at least patch) in this PR."
+          # Docs-only changes are exempt; any code or packaging change must bump.
+          if git diff --name-only "$BASE" "$HEAD" -- Sources/ scripts/ Tests/ Package.swift Package.resolved install.sh Assets/ | grep -q .; then
+            echo "::error::Sources or packaging files changed but VERSION did not bump. Bump VERSION (at least patch) in this PR."
             exit 1
           fi
 

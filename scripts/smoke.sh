@@ -5,7 +5,8 @@
 # runs this script; it exits with instructions when the check fails.
 set -euo pipefail
 
-APP_PATH="${FANTASMA_APP:-$HOME/Code/fantasma/Fantasma.app}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP_PATH="${FANTASMA_APP:-$ROOT/Fantasma.app}"
 OSASC="osascript"
 
 say_fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -32,7 +33,7 @@ open "$APP_PATH"
 sleep 2
 [ "$(count_windows)" = "1" ] || say_fail "AE1: window did not appear on fresh launch"
 "$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.5' \
-  -e 'tell application "System Events" to keystroke "echo fantasma_smoke_ok"'
+  -e 'tell application "System Events" to keystroke "echo fantasma_smoke_ok" & return'
 
 # --- AE3a: reopen while visible hides ---
 open "$APP_PATH"
@@ -55,7 +56,7 @@ open "$APP_PATH"
 sleep 1
 [ "$(count_windows)" = "1" ] || say_fail "AE2: re-summon did not show"
 "$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.5' \
-  -e 'tell application "System Events" to keystroke "echo fantasma_smoke_done"'
+  -e 'tell application "System Events" to keystroke "echo fantasma_smoke_done" & return'
 
 # --- Cmd+W hides, process persists ---
 "$OSASC" -e 'tell application "System Events" to keystroke "w" using command down'
