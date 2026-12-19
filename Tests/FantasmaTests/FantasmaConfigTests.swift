@@ -341,6 +341,39 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(emptyQuotedResult.config.hotkey, "")
     }
 
+    func testHasInvalidHotkeyTracksFinalDirectiveOnly() {
+        let missingResult = FantasmaConfigLoader.loadWithDiagnostics(path: missingPath(), ghosttyPath: missingPath())
+        XCTAssertFalse(missingResult.hasInvalidHotkey)
+
+        let invalidOnly = writeTemp("hotkey = hyper+q\n")
+        let invalidOnlyResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidOnly, ghosttyPath: missingPath())
+        XCTAssertTrue(invalidOnlyResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidOnlyResult.config.hotkey, "")
+
+        let invalidThenValid = writeTemp("""
+        hotkey = hyper+q
+        hotkey = cmd+grave
+        """)
+        let invalidThenValidResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidThenValid, ghosttyPath: missingPath())
+        XCTAssertFalse(invalidThenValidResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidThenValidResult.config.hotkey, "cmd+grave")
+
+        let validThenInvalid = writeTemp("""
+        hotkey = cmd+grave
+        hotkey = hyper+q
+        """)
+        let validThenInvalidResult = FantasmaConfigLoader.loadWithDiagnostics(path: validThenInvalid, ghosttyPath: missingPath())
+        XCTAssertTrue(validThenInvalidResult.hasInvalidHotkey)
+
+        let invalidThenDisable = writeTemp("""
+        hotkey = hyper+q
+        hotkey =
+        """)
+        let invalidThenDisableResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidThenDisable, ghosttyPath: missingPath())
+        XCTAssertFalse(invalidThenDisableResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidThenDisableResult.config.hotkey, "")
+    }
+
     func testLoadWithDiagnosticsTracksLineNumbersAndPreservesFallbacks() {
         let ghostty = writeTemp("""
         font-size = 16
