@@ -2,14 +2,55 @@
 # fantasmasay — a friendly ghost says your words.
 # Usage: fantasmasay "boo. terminals should float."
 set -euo pipefail
-MSG="${*:-boo.}"
-FIRST="$(printf '%s\n' "$MSG" | head -1)"
-LEN=${#FIRST}
-TOP="$(printf '_%.0s' $(seq 1 $((LEN + 2))))"
-BOT="$(printf '%s' "$(printf '_%.0s' $(seq 1 $((LEN + 2))))" | tr '_' '¯')"
+
+if [ "$#" -gt 0 ]; then
+  MSG="$*"
+elif [ ! -t 0 ]; then
+  MSG="$(cat)"
+else
+  MSG=""
+fi
+if [ -z "$MSG" ]; then
+  MSG="boo."
+fi
+
+repeat_str() {
+  local str="$1" count="$2" out="" i
+  for ((i = 0; i < count; i++)); do
+    out+="$str"
+  done
+  printf '%s' "$out"
+}
+
+lines=()
+max_len=0
+while IFS= read -r line; do
+  lines+=("$line")
+  if (( ${#line} > max_len )); then
+    max_len=${#line}
+  fi
+done <<< "$MSG"
+
+TOP="$(repeat_str '_' $((max_len + 2)))"
+BOT="$(repeat_str '¯' $((max_len + 2)))"
 
 printf ' %s\n' "$TOP"
-printf '< %s >\n' "$FIRST"
+count=${#lines[@]}
+if (( count == 1 )); then
+  printf '< %s >\n' "${lines[0]}"
+else
+  for ((i = 0; i < count; i++)); do
+    line="${lines[$i]}"
+    pad="$(repeat_str ' ' $((max_len - ${#line})))"
+    if (( i == 0 )); then
+      printf '/ %s%s \\\n' "$line" "$pad"
+    elif (( i == count - 1 )); then
+      printf '\\ %s%s /\n' "$line" "$pad"
+    else
+      printf '| %s%s |\n' "$line" "$pad"
+    fi
+  done
+fi
 printf ' %s\n' "$BOT"
 cat <<'ART'
   .-.
