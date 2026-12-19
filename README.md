@@ -8,8 +8,7 @@ normal windows your tiling manager handles like any other app. Built on
 [libghostty](https://github.com/Lakr233/libghostty-spm), Ghostty's terminal
 engine.
 
-<!-- TODO(#60): replace with docs/screenshots/float.png once captured on macOS -->
-<p align="center"><img src="docs/screenshots/tiled.png" width="640" alt="Fantasma terminal window"></p>
+<p align="center"><img src="docs/screenshots/float.png" width="560" alt="Fantasma floating terminal"></p>
 
 ## Install
 
