@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyRef: EventHotKeyRef?
     private var hotkeyHandler: EventHandlerRef?
     private var appearanceObservation: NSKeyValueObservation?
+    private var ipcServer: FantasmaIPCServer?
     /// OSC 7 reports from every live surface; new float shells and new
     /// normal windows spawn in the most recently active surface's cwd.
     private var cwdTracker = LastWorkingDirectory()
@@ -230,37 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return nil
         }
 
-        // suspensionBehavior .deliverImmediately: macOS naps hidden
-        // accessory apps, and the default (.coalesce) drops distributed
-        // posts to them — the CLI would summon nothing.
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(newWindowRequested(_:)),
-            name: .fantasmaNewWindow,
-            object: nil,
-            suspensionBehavior: .deliverImmediately
-        )
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(toggleFloatRequested(_:)),
-            name: .fantasmaToggleFloat,
-            object: nil,
-            suspensionBehavior: .deliverImmediately
-        )
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(openSettings(_:)),
-            name: .fantasmaOpenSettings,
-            object: nil,
-            suspensionBehavior: .deliverImmediately
-        )
-        DistributedNotificationCenter.default().addObserver(
-            self,
-            selector: #selector(reloadConfigRequested(_:)),
-            name: .fantasmaReloadConfig,
-            object: nil,
-            suspensionBehavior: .deliverImmediately
-        )
+        startIPCServer()
+
         // System light/dark switch: retint theme pairs live, no restart
         // (deliverImmediately — napping accessory apps drop coalesced posts).
         DistributedNotificationCenter.default().addObserver(
@@ -535,6 +507,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        isQuitting = true
+        ipcServer?.stop()
+        ipcServer = nil
+        DistributedNotificationCenter.default().removeObserver(self)
         appearanceObservation?.invalidate()
         appearanceObservation = nil
         unregisterGlobalHotkey()
@@ -604,13 +580,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func newWindowRequested(_ notification: Notification) {
-        let command = notification.userInfo?["command"] as? String
-        openNormalWindow(commandOverride: command)
+    private final class IPCResultBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: IPCResponse
+
+        init(_ initial: IPCResponse) {
+            self.value = initial
+        }
+
+        func set(_ newValue: IPCResponse) {
+            lock.lock()
+            value = newValue
+            lock.unlock()
+        }
+
+        func get() -> IPCResponse {
+            lock.lock()
+            defer { lock.unlock() }
+            return value
+        }
     }
 
-    @objc private func toggleFloatRequested(_ notification: Notification) {
-        toggle(oneShotFrame: FantasmaCLI.parseOneShotFrame(from: notification.userInfo))
+    private func startIPCServer() {
+        let server = FantasmaIPCServer(socketPath: FantasmaIPC.defaultSocketPath()) { [weak self] request in
+            let fallback = IPCResponse(ok: false, error: "Fantasma is shutting down.")
+            let box = IPCResultBox(IPCResponse(ok: false, error: "Fantasma did not respond to the IPC request in time."))
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.isQuitting else {
+                        box.set(fallback)
+                        done.signal()
+                        return
+                    }
+                    box.set(self.handleIPCRequest(request))
+                    done.signal()
+                }
+            }
+            _ = done.wait(timeout: .now() + 5.0)
+            return box.get()
+        }
+        do {
+            try server.start()
+            ipcServer = server
+        } catch {
+            fantasmaLog("ipc server failed to start: \(error.localizedDescription)")
+        }
+    }
+
+    private func handleIPCRequest(_ request: IPCRequest) -> IPCResponse {
+        switch request.action {
+        case .newWindow:
+            openNormalWindow(commandOverride: request.command)
+            return IPCResponse(ok: true)
+        case .toggleFloat:
+            toggle(oneShotFrame: request.frame?.toFloatFrameState())
+            return IPCResponse(ok: true)
+        case .openSettings:
+            openSettings(nil)
+            return IPCResponse(ok: true)
+        case .reloadConfig:
+            reloadConfig()
+            return IPCResponse(ok: true)
+        }
     }
 
     /// System appearance flipped: apply the pair's matching side to every
@@ -631,10 +663,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for controller in normalWindows {
             controller.applyTheme(named: name)
         }
-    }
-
-    @objc private func reloadConfigRequested(_ notification: Notification) {
-        reloadConfig()
     }
 
     private func reloadConfig() {
@@ -976,7 +1004,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// One-shot frame override from the CLI (`+toggle-float --width …`).
-    /// Delivered via `.fantasmaToggleFloat` `userInfo`; wins over config and
+    /// Delivered over the authenticated local IPC socket; wins over config and
     /// persisted state for a single summon without overwriting `state.toml`.
     private func applyOneShotFrame(_ oneShot: FloatFrameState) {
         guard let window,

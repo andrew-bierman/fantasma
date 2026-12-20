@@ -129,15 +129,16 @@ final class E2EIntegrationTests: XCTestCase {
     }
 
     func testCLIOneShotFrameFlowsIntoOverlayGeometryOneShotFrame() throws {
-        var postedInfo: [AnyHashable: Any]?
+        var sentRequest: IPCRequest?
         let exitCode = FantasmaCLI.handle(
             ["+toggle-float", "--width", "700", "--height", "420", "--x", "50", "--y", "80"],
-            post: { _, userInfo in
-                postedInfo = userInfo
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
             }
         )
         XCTAssertEqual(exitCode, 0)
-        let parsed = try XCTUnwrap(FantasmaCLI.parseOneShotFrame(from: postedInfo))
+        let parsed = try XCTUnwrap(sentRequest?.frame?.toFloatFrameState())
         let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let current = OverlayGeometry.frame(for: visible)
         let result = OverlayGeometry.oneShotFrame(
