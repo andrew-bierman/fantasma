@@ -39,7 +39,13 @@ final class FantasmaConfigTests: XCTestCase {
             floatX: nil,
             floatY: nil,
             normalTitleBar: true,
-            linkUrl: true
+            menuBarIcon: true,
+            hotkey: "",
+            themeLight: nil,
+            themeDark: nil,
+            linkUrl: true,
+            rememberFrame: true,
+            command: nil
         ))
     }
 
@@ -341,6 +347,39 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertEqual(emptyQuotedResult.config.hotkey, "")
     }
 
+    func testHasInvalidHotkeyTracksFinalDirectiveOnly() {
+        let missingResult = FantasmaConfigLoader.loadWithDiagnostics(path: missingPath(), ghosttyPath: missingPath())
+        XCTAssertFalse(missingResult.hasInvalidHotkey)
+
+        let invalidOnly = writeTemp("hotkey = hyper+q\n")
+        let invalidOnlyResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidOnly, ghosttyPath: missingPath())
+        XCTAssertTrue(invalidOnlyResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidOnlyResult.config.hotkey, "")
+
+        let invalidThenValid = writeTemp("""
+        hotkey = hyper+q
+        hotkey = cmd+grave
+        """)
+        let invalidThenValidResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidThenValid, ghosttyPath: missingPath())
+        XCTAssertFalse(invalidThenValidResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidThenValidResult.config.hotkey, "cmd+grave")
+
+        let validThenInvalid = writeTemp("""
+        hotkey = cmd+grave
+        hotkey = hyper+q
+        """)
+        let validThenInvalidResult = FantasmaConfigLoader.loadWithDiagnostics(path: validThenInvalid, ghosttyPath: missingPath())
+        XCTAssertTrue(validThenInvalidResult.hasInvalidHotkey)
+
+        let invalidThenDisable = writeTemp("""
+        hotkey = hyper+q
+        hotkey =
+        """)
+        let invalidThenDisableResult = FantasmaConfigLoader.loadWithDiagnostics(path: invalidThenDisable, ghosttyPath: missingPath())
+        XCTAssertFalse(invalidThenDisableResult.hasInvalidHotkey)
+        XCTAssertEqual(invalidThenDisableResult.config.hotkey, "")
+    }
+
     func testLoadWithDiagnosticsTracksLineNumbersAndPreservesFallbacks() {
         let ghostty = writeTemp("""
         font-size = 16
@@ -426,6 +465,48 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(result.diagnostics.first?.line)
     }
 
+    func testDanglingAndCyclicSymlinksAreHandledSafely() throws {
+        let fm = FileManager.default
+
+        // Dangling symlink: missing target loads defaults cleanly, and ensureDefaultFile
+        // creates the resolved target while preserving the symlink itself.
+        let danglingLink = scratch.appendingPathComponent("dangling-fantasma.conf")
+        let relativeTarget = "nested/sub/real-fantasma.conf"
+        try fm.createSymbolicLink(atPath: danglingLink.path, withDestinationPath: relativeTarget)
+
+        let missingResult = FantasmaConfigLoader.loadWithDiagnostics(
+            path: danglingLink.path,
+            ghosttyPath: missingPath()
+        )
+        XCTAssertTrue(missingResult.primaryReadable)
+        XCTAssertTrue(missingResult.diagnostics.isEmpty)
+        XCTAssertEqual(missingResult.config, FantasmaConfig())
+
+        _ = try FantasmaConfigLoader.ensureDefaultFile(path: danglingLink.path)
+        let attrs = try fm.attributesOfItem(atPath: danglingLink.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeSymbolicLink)
+        let resolvedTarget = scratch.appendingPathComponent(relativeTarget)
+        XCTAssertEqual(
+            try String(contentsOf: resolvedTarget, encoding: .utf8),
+            FantasmaConfigLoader.defaultTemplateText()
+        )
+
+        // Cyclic symlink (ELOOP): load reports unreadableFile, ensureDefaultFile throws.
+        let loopA = scratch.appendingPathComponent("loop-a.conf")
+        let loopB = scratch.appendingPathComponent("loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: "loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: "loop-a.conf")
+
+        let loopResult = FantasmaConfigLoader.loadWithDiagnostics(
+            path: loopA.path,
+            ghosttyPath: missingPath()
+        )
+        XCTAssertFalse(loopResult.primaryReadable)
+        XCTAssertEqual(loopResult.diagnostics.count, 1)
+        XCTAssertEqual(loopResult.diagnostics.first?.kind, .unreadableFile)
+        XCTAssertThrowsError(try FantasmaConfigLoader.ensureDefaultFile(path: loopA.path))
+    }
+
     func testCommandParsesFromFantasmaAndGhosttyConfigs() {
         let ghostty = writeTemp("command = /usr/bin/env bash\n")
         let fromGhostty = FantasmaConfigLoader.load(
@@ -438,6 +519,171 @@ final class FantasmaConfigTests: XCTestCase {
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
         XCTAssertTrue(result.diagnostics.isEmpty)
         XCTAssertEqual(result.config.command, "rex-attach --session fantasma")
+    }
+
+    func testUnquotingPreservesMultiQuotedCommandsAndUnescapesSingleStrings() {
+        let doubleMulti = writeTemp(#"command = "/path/a" "/path/b""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: doubleMulti, ghosttyPath: missingPath()).command,
+            #""/path/a" "/path/b""#
+        )
+
+        let singleMulti = writeTemp("command = '/path/a' '/path/b'\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: singleMulti, ghosttyPath: missingPath()).command,
+            "'/path/a' '/path/b'"
+        )
+
+        let escapedSingle = writeTemp(#"command = "\"/Users/me/My Scripts/start.sh\"""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: escapedSingle, ghosttyPath: missingPath()).command,
+            #""/Users/me/My Scripts/start.sh""#
+        )
+
+        let escapedBackslash = writeTemp(#"command = "C:\\Program Files\\shell.exe""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: escapedBackslash, ghosttyPath: missingPath()).command,
+            #"C:\Program Files\shell.exe"#
+        )
+
+        let unclosedEscapedEnd = writeTemp(#"command = "foo\""# + "\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: unclosedEscapedEnd, ghosttyPath: missingPath()).command,
+            #""foo\""#
+        )
+    }
+
+    func testWhitespaceOnlyAndPaddedQuotedValuesAreTrimmedAfterUnquoting() {
+        let path = writeTemp("""
+        theme = "   "
+        theme_light = "   "
+        font_size = " 14 "
+        clear_on_open = " false "
+        hotkey = "   "
+        """)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
+        XCTAssertEqual(result.config.theme, "Dracula")
+        XCTAssertNil(result.config.themeLight)
+        XCTAssertEqual(result.config.fontSize, 14)
+        XCTAssertEqual(result.config.clearOnOpen, false)
+        XCTAssertEqual(result.config.hotkey, "")
+        XCTAssertEqual(result.diagnostics.count, 1)
+        XCTAssertEqual(result.diagnostics.first?.kind, .emptyValue)
+        XCTAssertEqual(result.diagnostics.first?.key, "theme")
+    }
+
+    func testUTF8BOMOnFirstLineParsesWithoutDiagnostics() {
+        let path = writeTemp("\u{FEFF}theme = Nord\nfont_size = 15\n")
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingPath())
+        XCTAssertTrue(result.primaryReadable)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertEqual(result.config.theme, "Nord")
+        XCTAssertEqual(result.config.fontSize, 15)
+    }
+
+    func testEmptyFantasmaValuesClearGhosttyInheritedCommandAndFontFamily() {
+        let ghostty = writeTemp("""
+        command = /usr/bin/env fish
+        font-family = JetBrains Mono
+        """)
+        let fantasma = writeTemp("""
+        command =
+        font_family = ""
+        theme_light = ""
+        theme_dark =
+        """)
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: fantasma, ghosttyPath: ghostty)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertNil(result.config.command)
+        XCTAssertNil(result.config.fontFamily)
+        XCTAssertNil(result.config.themeLight)
+        XCTAssertNil(result.config.themeDark)
+    }
+
+    func testGhosttyCommandStripsDirectAndShellPrefixes() {
+        let direct = writeTemp("command = direct:/usr/bin/env fish\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: direct).command,
+            "/usr/bin/env fish"
+        )
+
+        let shell = writeTemp("command = shell: tmux new -A\n")
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: shell).command,
+            "tmux new -A"
+        )
+
+        let emptyPrefix = writeTemp("command = direct:   \n")
+        XCTAssertNil(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: emptyPrefix).command)
+    }
+
+    func testGhosttyThemePairImportAndFantasmaOverrides() {
+        let lightDark = writeTemp("theme = light:Solarized Light,dark:Solarized Dark\n")
+        let fromLightDark = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: lightDark)
+        XCTAssertEqual(fromLightDark.themeLight, "Solarized Light")
+        XCTAssertEqual(fromLightDark.themeDark, "Solarized Dark")
+
+        let darkLight = writeTemp("theme = dark:Catppuccin Mocha,light:Catppuccin Latte\n")
+        let fromDarkLight = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: darkLight)
+        XCTAssertEqual(fromDarkLight.themeLight, "Catppuccin Latte")
+        XCTAssertEqual(fromDarkLight.themeDark, "Catppuccin Mocha")
+
+        // Base `theme` in fantasma.conf overrides the Ghostty light/dark pair cleanly.
+        let fantasmaThemeOnly = writeTemp("theme = Nord\n")
+        let overriddenBase = FantasmaConfigLoader.load(path: fantasmaThemeOnly, ghosttyPath: lightDark)
+        XCTAssertEqual(overriddenBase.theme, "Nord")
+        XCTAssertNil(overriddenBase.themeLight)
+        XCTAssertNil(overriddenBase.themeDark)
+
+        // Side-specific override keeps the opposite Ghostty side intact.
+        let fantasmaDarkOnly = writeTemp("theme_dark = Dracula\n")
+        let overriddenDark = FantasmaConfigLoader.load(path: fantasmaDarkOnly, ghosttyPath: lightDark)
+        XCTAssertEqual(overriddenDark.themeLight, "Solarized Light")
+        XCTAssertEqual(overriddenDark.themeDark, "Dracula")
+
+        // Explicit empty side clears just that Ghostty-inherited side.
+        let fantasmaClearLight = writeTemp("theme_light =\n")
+        let clearedLight = FantasmaConfigLoader.load(path: fantasmaClearLight, ghosttyPath: lightDark)
+        XCTAssertNil(clearedLight.themeLight)
+        XCTAssertEqual(clearedLight.themeDark, "Solarized Dark")
+    }
+
+    func testGhosttyPaddingCommaSyntaxAndFallbackToY() {
+        let commaX = writeTemp("""
+        window-padding-x = 10,12
+        window-padding-y = 4
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: commaX).padding,
+            10
+        )
+
+        let invalidXFallbackToY = writeTemp("""
+        window-padding-x = bogus
+        window-padding-y = 6,8
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: invalidXFallbackToY).padding,
+            6
+        )
+
+        let negativeXFallbackToY = writeTemp("""
+        window-padding-x = -4
+        window-padding-y = 12
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: negativeXFallbackToY).padding,
+            12
+        )
+
+        let partialCommaX = writeTemp("""
+        window-padding-x = -1,14
+        window-padding-y = 4
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: partialCommaX).padding,
+            14
+        )
     }
 
     @MainActor

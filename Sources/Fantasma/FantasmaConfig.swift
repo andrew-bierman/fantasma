@@ -51,6 +51,19 @@ struct FantasmaConfigLoadResult: Equatable {
     let config: FantasmaConfig
     let primaryReadable: Bool
     let diagnostics: [ConfigDiagnostic]
+    let hasInvalidHotkey: Bool
+
+    init(
+        config: FantasmaConfig,
+        primaryReadable: Bool,
+        diagnostics: [ConfigDiagnostic],
+        hasInvalidHotkey: Bool = false
+    ) {
+        self.config = config
+        self.primaryReadable = primaryReadable
+        self.diagnostics = diagnostics
+        self.hasInvalidHotkey = hasInvalidHotkey
+    }
 }
 
 enum FantasmaConfigLoader {
@@ -136,12 +149,13 @@ enum FantasmaConfigLoader {
         homeDirectory: String = NSHomeDirectory()
     ) throws -> URL {
         let resolved = resolvePath(path, homeDirectory: homeDirectory)
-        if !FileManager.default.fileExists(atPath: resolved) {
+        let targetURL = try resolveSymlinkTarget(atPath: resolved)
+        if !FileManager.default.fileExists(atPath: targetURL.path) {
             try FileManager.default.createDirectory(
-                atPath: (resolved as NSString).deletingLastPathComponent,
+                at: targetURL.deletingLastPathComponent(),
                 withIntermediateDirectories: true
             )
-            try defaultTemplateText().write(toFile: resolved, atomically: true, encoding: .utf8)
+            try defaultTemplateText().write(to: targetURL, atomically: true, encoding: .utf8)
         }
         return URL(fileURLWithPath: resolved)
     }
@@ -160,15 +174,26 @@ enum FantasmaConfigLoader {
         homeDirectory: String = NSHomeDirectory()
     ) throws {
         guard !changes.isEmpty else { return }
-        let url = URL(fileURLWithPath: resolvePath(path, homeDirectory: homeDirectory))
-            .resolvingSymlinksInPath()
-        let text: String
+        let url = try resolveSymlinkTarget(atPath: resolvePath(path, homeDirectory: homeDirectory))
+        let utf8BOM: [UInt8] = [0xEF, 0xBB, 0xBF]
+        let rawData: Data
         do {
-            text = try String(contentsOf: url, encoding: .utf8)
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            text = ""
+            rawData = try Data(contentsOf: url)
+        } catch let error as CocoaError
+            where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            rawData = Data()
+        } catch let error as POSIXError where error.code == .ENOENT {
+            rawData = Data()
         }
-        var lines = (text as NSString).components(separatedBy: "\n")
+        let hasDataBOM = rawData.starts(with: utf8BOM)
+        let payloadData = hasDataBOM ? Data(rawData.dropFirst(utf8BOM.count)) : rawData
+        guard let decoded = String(data: payloadData, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        let (body, hasTextBOM) = strippingUTF8BOM(decoded)
+        let hasBOM = hasDataBOM || hasTextBOM
+        var lines = splitLinesPreservingEndings(body)
+        let defaultEnding = lines.first(where: { !$0.ending.isEmpty })?.ending ?? "\n"
         for (rawKey, rawValue) in changes.sorted(by: { $0.key < $1.key }) {
             guard !rawKey.contains(where: \.isNewline) else { continue }
             let key = keyNormalize(rawKey.trimmingCharacters(in: .whitespaces))
@@ -179,28 +204,41 @@ enum FantasmaConfigLoader {
             else { continue }
             let value = sanitizeSettingValue(rawValue)
             let matches = lines.indices.filter { index in
-                let line = lines[index].trimmingCharacters(in: .whitespaces)
+                let line = lines[index].content.trimmingCharacters(in: .whitespaces)
                 guard !line.hasPrefix("#"), let equals = line.firstIndex(of: "=") else { return false }
                 return keyNormalize(String(line[..<equals]).trimmingCharacters(in: .whitespaces)) == key
             }
+            let renderedAssignment: String?
             if value.isEmpty {
-                for index in matches.reversed() { lines.remove(at: index) }
-            } else if let last = matches.last {
-                // Update the winning assignment in place and drop earlier active
-                // duplicates (including dash/snake aliases) while preserving line endings.
-                let ending = lines[last].hasSuffix("\r") ? "\r" : ""
-                lines[last] = "\(key) = \(value)\(ending)"
-                for index in matches.dropLast().reversed() {
-                    lines.remove(at: index)
+                renderedAssignment = clearableKeys.contains(key) ? "\(key) =" : nil
+            } else {
+                renderedAssignment = "\(key) = \(formatSettingValue(value))"
+            }
+            if let assignment = renderedAssignment {
+                if let last = matches.last {
+                    // Update the winning assignment in place and drop earlier active
+                    // duplicates (including dash/snake aliases) while preserving line endings.
+                    lines[last].content = assignment
+                    for index in matches.dropLast().reversed() {
+                        lines.remove(at: index)
+                    }
+                } else {
+                    if let lastIndex = lines.indices.last, lines[lastIndex].ending.isEmpty {
+                        lines[lastIndex].ending = defaultEnding
+                    }
+                    lines.append(ConfigFileLine(content: assignment, ending: defaultEnding))
                 }
             } else {
-                let ending = text.contains("\r\n") ? "\r" : ""
-                if lines.last != "" { lines.append("") }
-                lines.insert("\(key) = \(value)\(ending)", at: lines.count - 1)
+                for index in matches.reversed() { lines.remove(at: index) }
             }
         }
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try lines.joined(separator: "\n").write(to: url, atomically: true, encoding: .utf8)
+        var output = Data()
+        if hasBOM {
+            output.append(contentsOf: utf8BOM)
+        }
+        output.append(Data(lines.map { $0.content + $0.ending }.joined().utf8))
+        try output.write(to: url, options: .atomic)
     }
 
     /// Load plus a primary-config readability signal. `primaryReadable` is
@@ -228,18 +266,80 @@ enum FantasmaConfigLoader {
         ghosttyPath: String? = nil,
         homeDirectory: String = NSHomeDirectory()
     ) -> FantasmaConfigLoadResult {
-        var values: [String: String] = [:]
-        merge_ghostty(into: &values, path: ghosttyPath, homeDirectory: homeDirectory)
-        let (primaryReadable, diagnostics) = merge_fantasma(
-            into: &values,
+        var ghosttyValues: [String: String] = [:]
+        merge_ghostty(into: &ghosttyValues, path: ghosttyPath, homeDirectory: homeDirectory)
+        var fantasmaValues: [String: String] = [:]
+        let (primaryReadable, diagnostics, hasInvalidHotkey) = merge_fantasma(
+            into: &fantasmaValues,
             path: path,
             homeDirectory: homeDirectory
         )
+        var values = ghosttyValues
+        if fantasmaValues["theme"] != nil {
+            // An explicit base `theme` in fantasma.conf overrides a Ghostty
+            // light/dark pair rather than remaining shadowed by it.
+            values.removeValue(forKey: "theme_light")
+            values.removeValue(forKey: "theme_dark")
+        }
+        for (key, value) in fantasmaValues {
+            values[key] = value
+        }
         return FantasmaConfigLoadResult(
             config: resolve(values),
             primaryReadable: primaryReadable,
-            diagnostics: diagnostics
+            diagnostics: diagnostics,
+            hasInvalidHotkey: hasInvalidHotkey
         )
+    }
+
+    private static let maxSymlinkHops = 40
+
+    /// Follows symbolic links up to `maxHops` times, resolving relative
+    /// destinations against each link's parent directory. Returns the final
+    /// target URL even when it does not yet exist (dangling symlink), and
+    /// throws `ELOOP` on cyclic links.
+    private static func resolveSymlinkTarget(
+        atPath path: String,
+        maxHops: Int = maxSymlinkHops
+    ) throws -> URL {
+        let fm = FileManager.default
+        var current = URL(fileURLWithPath: path).standardizedFileURL.path
+        var hops = 0
+        while true {
+            let attributes: [FileAttributeKey: Any]
+            do {
+                attributes = try fm.attributesOfItem(atPath: current)
+            } catch let error as CocoaError
+                where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return URL(fileURLWithPath: current)
+            } catch let error as POSIXError where error.code == .ENOENT {
+                return URL(fileURLWithPath: current)
+            }
+            guard (attributes[.type] as? FileAttributeType) == .typeSymbolicLink else {
+                return URL(fileURLWithPath: current)
+            }
+            guard hops < maxHops else {
+                throw NSError(
+                    domain: NSPOSIXErrorDomain,
+                    code: Int(POSIXErrorCode.ELOOP.rawValue),
+                    userInfo: [
+                        NSLocalizedDescriptionKey: "Too many levels of symbolic links at \(path)",
+                    ]
+                )
+            }
+            let destination = try fm.destinationOfSymbolicLink(atPath: current)
+            if destination.hasPrefix("/") {
+                current = URL(fileURLWithPath: destination).standardizedFileURL.path
+            } else {
+                let resolvedParent = URL(fileURLWithPath: current)
+                    .deletingLastPathComponent()
+                    .resolvingSymlinksInPath()
+                let parentURL = URL(fileURLWithPath: resolvedParent.path, isDirectory: true)
+                current = URL(fileURLWithPath: destination, relativeTo: parentURL)
+                    .standardizedFileURL.path
+            }
+            hops += 1
+        }
     }
 
     // MARK: - Layers
@@ -251,10 +351,17 @@ enum FantasmaConfigLoader {
         into values: inout [String: String],
         path: String?,
         homeDirectory: String
-    ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic]) {
+    ) -> (primaryReadable: Bool, diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         let resolved = resolvePath(path ?? defaultPath, homeDirectory: homeDirectory)
-        guard FileManager.default.fileExists(atPath: resolved) else { return (true, []) }
-        guard let text = try? String(contentsOfFile: resolved, encoding: .utf8) else {
+        let text: String
+        do {
+            text = try String(contentsOfFile: resolved, encoding: .utf8)
+        } catch let error as CocoaError
+            where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return (true, [], false)
+        } catch let error as POSIXError where error.code == .ENOENT {
+            return (true, [], false)
+        } catch {
             return (
                 false,
                 [ConfigDiagnostic(
@@ -262,11 +369,12 @@ enum FantasmaConfigLoader {
                     kind: .unreadableFile,
                     key: nil,
                     message: "Could not read config file at \(resolved)"
-                )]
+                )],
+                false
             )
         }
-        let diagnostics = parseLines(text, into: &values, validateFantasmaKeys: true)
-        return (true, diagnostics)
+        let parsed = parseLines(text, into: &values, validateFantasmaKeys: true)
+        return (true, parsed.diagnostics, parsed.hasInvalidHotkey)
     }
 
     private static func merge_ghostty(
@@ -281,24 +389,93 @@ enum FantasmaConfigLoader {
         // Map recognized Ghostty keys onto Fantasma's names; unrecognized
         // directives are dropped.
         let directKeyMap: [(ghostty: String, fantasma: String)] = [
-            ("theme", "theme"),
             ("font_size", "font_size"),
             ("copy_on_select", "copy_on_select"),
             ("font_family", "font_family"),
-            ("command", "command"),
         ]
         for (ghosttyKey, fantasmaKey) in directKeyMap {
             if let value = ghosttyValues[ghosttyKey] {
                 values[fantasmaKey] = value
             }
         }
-        // Deterministic precedence: window-padding-x wins over window-padding-y
-        // when both are present in Ghostty's config.
-        if let paddingX = ghosttyValues["window_padding_x"] {
-            values["padding"] = paddingX
-        } else if let paddingY = ghosttyValues["window_padding_y"] {
-            values["padding"] = paddingY
+        if let rawTheme = ghosttyValues["theme"] {
+            let parsedTheme = parseGhosttyTheme(rawTheme)
+            if let theme = parsedTheme.theme {
+                values["theme"] = theme
+            }
+            if let light = parsedTheme.light {
+                values["theme_light"] = light
+            }
+            if let dark = parsedTheme.dark {
+                values["theme_dark"] = dark
+            }
         }
+        if let rawCommand = ghosttyValues["command"],
+           let command = normalizeGhosttyCommand(rawCommand) {
+            values["command"] = command
+        }
+        // Deterministic precedence: window-padding-x wins over window-padding-y
+        // when valid; fall back to window-padding-y whenever window-padding-x is invalid.
+        if let paddingX = parseGhosttyPadding(ghosttyValues["window_padding_x"]) {
+            values["padding"] = String(paddingX)
+        } else if let paddingY = parseGhosttyPadding(ghosttyValues["window_padding_y"]) {
+            values["padding"] = String(paddingY)
+        }
+    }
+
+    private static func normalizeGhosttyCommand(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        let stripped: String
+        if trimmed.hasPrefix("direct:") {
+            stripped = String(trimmed.dropFirst("direct:".count))
+                .trimmingCharacters(in: .whitespaces)
+        } else if trimmed.hasPrefix("shell:") {
+            stripped = String(trimmed.dropFirst("shell:".count))
+                .trimmingCharacters(in: .whitespaces)
+        } else {
+            stripped = trimmed
+        }
+        return stripped.isEmpty ? nil : stripped
+    }
+
+    private static func parseGhosttyTheme(
+        _ raw: String
+    ) -> (theme: String?, light: String?, dark: String?) {
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        var light: String?
+        var dark: String?
+        var recognizedPair = true
+        for part in parts {
+            if part.hasPrefix("light:") {
+                let name = String(part.dropFirst("light:".count)).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { light = name }
+            } else if part.hasPrefix("dark:") {
+                let name = String(part.dropFirst("dark:".count)).trimmingCharacters(in: .whitespaces)
+                if !name.isEmpty { dark = name }
+            } else {
+                recognizedPair = false
+                break
+            }
+        }
+        if recognizedPair {
+            return (nil, light, dark)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespaces)
+        return (trimmed.isEmpty ? nil : trimmed, nil, nil)
+    }
+
+    private static func parseGhosttyPadding(_ raw: String?) -> Int? {
+        guard let raw else { return nil }
+        let parts = raw.split(separator: ",", omittingEmptySubsequences: false)
+        guard parts.count == 1 || parts.count == 2 else { return nil }
+        for part in parts {
+            let trimmed = part.trimmingCharacters(in: .whitespaces)
+            if let number = nonNegativeInt(trimmed) {
+                return number
+            }
+        }
+        return nil
     }
 
     private static let knownKeys: Set<String> = [
@@ -320,6 +497,16 @@ enum FantasmaConfigLoader {
         "link_url",
         "remember_frame",
         "command",
+    ]
+
+    /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
+    /// valid and clears/overrides any inherited Ghostty or prior value.
+    private static let clearableKeys: Set<String> = [
+        "hotkey",
+        "command",
+        "font_family",
+        "theme_light",
+        "theme_dark",
     ]
 
     private static func isValidValue(_ value: String, for key: String) -> Bool {
@@ -353,9 +540,11 @@ enum FantasmaConfigLoader {
         _ text: String,
         into values: inout [String: String],
         validateFantasmaKeys: Bool
-    ) -> [ConfigDiagnostic] {
+    ) -> (diagnostics: [ConfigDiagnostic], hasInvalidHotkey: Bool) {
         var diagnostics: [ConfigDiagnostic] = []
-        let rawLines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
+        var lastHotkeyInvalid = false
+        let (body, _) = strippingUTF8BOM(text)
+        let rawLines = body.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         for (index, rawLine) in rawLines.enumerated() {
             let lineNumber = index + 1
             let line = rawLine.trimmingCharacters(in: .whitespaces)
@@ -374,13 +563,8 @@ enum FantasmaConfigLoader {
                 continue
             }
             let key = keyNormalize(line[..<separator].trimmingCharacters(in: .whitespaces))
-            var value = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
-            // Strip one layer of wrapping quotes (ghostty allows quoted values).
-            if value.count >= 2,
-               (value.hasPrefix("\"") && value.hasSuffix("\"")) ||
-               (value.hasPrefix("'") && value.hasSuffix("'")) {
-                value = String(value.dropFirst().dropLast())
-            }
+            let rawValue = line[line.index(after: separator)...].trimmingCharacters(in: .whitespaces)
+            let value = unquote(rawValue).trimmingCharacters(in: .whitespaces)
             if key.isEmpty {
                 if validateFantasmaKeys {
                     diagnostics.append(ConfigDiagnostic(
@@ -393,8 +577,11 @@ enum FantasmaConfigLoader {
                 continue
             }
             if value.isEmpty {
-                if key == "hotkey" {
+                if clearableKeys.contains(key) {
                     values[key] = ""
+                    if validateFantasmaKeys && key == "hotkey" {
+                        lastHotkeyInvalid = false
+                    }
                     continue
                 }
                 if validateFantasmaKeys {
@@ -418,6 +605,9 @@ enum FantasmaConfigLoader {
                     continue
                 }
                 guard isValidValue(value, for: key) else {
+                    if key == "hotkey" {
+                        lastHotkeyInvalid = true
+                    }
                     diagnostics.append(ConfigDiagnostic(
                         line: lineNumber,
                         kind: .invalidValue,
@@ -426,10 +616,115 @@ enum FantasmaConfigLoader {
                     ))
                     continue
                 }
+                if key == "hotkey" {
+                    lastHotkeyInvalid = false
+                }
             }
             values[key] = value
         }
-        return diagnostics
+        return (diagnostics, lastHotkeyInvalid)
+    }
+
+    private struct ConfigFileLine {
+        var content: String
+        var ending: String
+    }
+
+    private static func strippingUTF8BOM(_ text: String) -> (body: String, hasBOM: Bool) {
+        if text.unicodeScalars.first == "\u{FEFF}" {
+            return (String(text.unicodeScalars.dropFirst()), true)
+        }
+        return (text, false)
+    }
+
+    private static func splitLinesPreservingEndings(_ text: String) -> [ConfigFileLine] {
+        guard !text.isEmpty else { return [] }
+        var result: [ConfigFileLine] = []
+        let scalars = text.unicodeScalars
+        var lineStart = scalars.startIndex
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if scalar == "\r" {
+                let content = String(scalars[lineStart..<index])
+                let next = scalars.index(after: index)
+                if next < scalars.endIndex && scalars[next] == "\n" {
+                    result.append(ConfigFileLine(content: content, ending: "\r\n"))
+                    index = scalars.index(after: next)
+                } else {
+                    result.append(ConfigFileLine(content: content, ending: "\r"))
+                    index = next
+                }
+                lineStart = index
+            } else if scalar == "\n" {
+                let content = String(scalars[lineStart..<index])
+                result.append(ConfigFileLine(content: content, ending: "\n"))
+                index = scalars.index(after: index)
+                lineStart = index
+            } else {
+                index = scalars.index(after: index)
+            }
+        }
+        if lineStart < scalars.endIndex {
+            result.append(ConfigFileLine(content: String(scalars[lineStart..<scalars.endIndex]), ending: ""))
+        }
+        return result
+    }
+
+    /// Unwraps a single outer double-quoted or single-quoted string.
+    /// Multi-quoted expressions like `"/path/a" "/path/b"` or `'/a' '/b'`
+    /// are returned verbatim so shell command arguments stay intact.
+    private static func unquote(_ raw: String) -> String {
+        guard raw.count >= 2 else { return raw }
+        if raw.first == "\"", raw.last == "\"" {
+            var result = ""
+            var index = raw.index(after: raw.startIndex)
+            let lastIndex = raw.index(before: raw.endIndex)
+            while index < lastIndex {
+                let ch = raw[index]
+                if ch == "\\" {
+                    let next = raw.index(after: index)
+                    guard next < lastIndex else {
+                        return raw
+                    }
+                    let escaped = raw[next]
+                    if escaped == "\"" || escaped == "\\" {
+                        result.append(escaped)
+                    } else {
+                        result.append("\\")
+                        result.append(escaped)
+                    }
+                    index = raw.index(after: next)
+                } else if ch == "\"" {
+                    return raw
+                } else {
+                    result.append(ch)
+                    index = raw.index(after: index)
+                }
+            }
+            return result
+        }
+        if raw.first == "'", raw.last == "'" {
+            let inner = raw.dropFirst().dropLast()
+            if !inner.contains("'") {
+                return String(inner)
+            }
+        }
+        return raw
+    }
+
+    /// Quotes and escapes a setting value when it would otherwise be altered
+    /// by unquoting or whitespace trimming on reload, keeping plain values
+    /// unquoted for human-readable config files.
+    private static func formatSettingValue(_ value: String) -> String {
+        guard let first = value.first, let last = value.last else { return value }
+        let needsQuotes = first == "\"" || first == "'" || last == "\"" || last == "'"
+            || first.isWhitespace || last.isWhitespace
+        guard needsQuotes else { return value }
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
     }
 
     /// Fantasma keys are already snake_case; Ghostty keys are dash-case and
@@ -479,7 +774,7 @@ enum FantasmaConfigLoader {
             config.menuBarIcon = menuBarIcon
         }
         if let hotkey = values["hotkey"] {
-            let trimmed = hotkey.trimmingCharacters(in: .whitespaces)
+            let trimmed = hotkey.trimmingCharacters(in: .whitespacesAndNewlines)
             if case .hotkey = HotkeyParser.parse(trimmed) {
                 config.hotkey = trimmed
             } else {
