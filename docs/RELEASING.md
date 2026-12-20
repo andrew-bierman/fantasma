@@ -14,7 +14,7 @@ on macOS 14 or later. The latest published release is **v0.4.19** (published
 | Publishing | The same SHA passed signing, notarization, Gatekeeper before packaging, and extracted-app signature, staple, and bundle checks. The publish job succeeded and uploaded both the ZIP and `.sha256` sidecar. [Publishing run](https://github.com/andrew-bierman/fantasma/actions/runs/50197221683) · [Publishing artifact](https://github.com/andrew-bierman/fantasma/actions/runs/50197221683/artifacts/17182951834) |
 | ZIP and sidecar | `Fantasma-0.4.19-arm64.zip` SHA-256 `9919ed425d9b5df95baca2c19618fba8aee2a001fddcf91216196c0d8348d5ed` matches the GitHub asset digest and its published `Fantasma-0.4.19-arm64.zip.sha256` sidecar. [Exact ZIP](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip) · [Sidecar](https://github.com/andrew-bierman/fantasma/releases/download/v0.4.19/Fantasma-0.4.19-arm64.zip.sha256) |
 | Homebrew tap & live install | `andrew-bierman/homebrew-tap` cask `0.4.19` at `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960` matches the public ZIP and SHA-256 and passed live installation, Gatekeeper, stapler, and `+verify-bundle` checks on Apple M4 macOS `27.3` (`Homebrew 7.0.21`). [Homebrew receipt](#v0419-artifact-comparison-and-homebrew-install) |
-| Development head | `main` is at `427023f87b34af69090c72cd71b1a1f83f5e505b` (`VERSION` `0.4.21`) with post-`v0.4.19` E2E, installer CI, and unit test improvements (`#66`, `#67`, `#70`, `#71`). Automated CI verifies `install.sh` against the latest published release. |
+| Development head | `main` is at `c41e362f6141a7df59e287cc17cc2d3801445998` (`VERSION` `0.4.31`) with post-`v0.4.19` E2E, installer CI, notarization ASC API key auth, and hardening improvements (`#66`, `#67`, `#70`, `#71`, `#79`–`#86`, `#88`, `#96`–`#101`). Automated CI verifies `install.sh` against the latest published release. |
 
 ## Install on Apple silicon
 
@@ -183,8 +183,9 @@ to the `main` branch.
 | --- | --- |
 | `DEVELOPER_ID_P12_BASE64` | Base64 of the Developer ID Application `.p12` export |
 | `DEVELOPER_ID_P12_PASSWORD` | Password for the `.p12` export |
-| `APPLE_NOTARY_APPLE_ID` | Apple Account email |
-| `APPLE_NOTARY_PASSWORD` | Apple app-specific password for CI |
+| `APP_STORE_CONNECT_API_KEY_ID` | App Store Connect API key ID for `notarytool` |
+| `APP_STORE_CONNECT_ISSUER_ID` | App Store Connect API issuer ID for `notarytool` |
+| `APP_STORE_CONNECT_API_KEY_BASE64` | Base64 of the `.p8` App Store Connect API private key |
 
 ## Publish the GitHub release
 
@@ -226,9 +227,10 @@ Start with the tag and commit from the completed GitHub publication. The
 GitHub Actions publish job attaches the signed ZIP and its checksum sidecar
 to the release. The tap maintainer handles the Homebrew update. A live
 `scripts/release.sh` run attempts to update `Casks/fantasma.rb` only when
-`/tmp/homebrew-tap` exists. It pushes that checkout's configured `origin`
-to `main`. `FANTASMA_TAP` controls the reported tap name, so confirm the
-actual remote. The script's dry run exits before publication and tap edits.
+`FANTASMA_TAP_DIR` points to a clean `main` checkout of the tap repository. It
+pushes that checkout's configured `origin` to `main`. `FANTASMA_TAP` controls
+the reported tap name, so confirm the actual remote. The script's dry run exits
+before publication and tap edits.
 
 Compare the published release with the cask on the intended tap's remote
 default branch before requesting an edit. If the cask matches, proceed to
@@ -381,10 +383,10 @@ Expect `arm64` and macOS 14 or later. Choose `install` for a fresh test host
 or `upgrade` for a host with an older Fantasma cask. In this Bash block, set
 `version` to the verified release, `action` to the chosen command, and
 `appdir` to the host's configured Homebrew app directory if it differs from
-`/Applications`. For `v0.4.19` and other releases supporting `+verify-bundle`,
-run `+verify-bundle` directly against the bundle executable and verify the
-Homebrew CLI symlink separately (symlinked `+verify-bundle` resolution is
-tracked in [Issue #75](https://github.com/andrew-bierman/fantasma/issues/75)).
+`/Applications`. For `v0.4.19`, run `+verify-bundle` directly against the bundle
+executable and verify the Homebrew CLI symlink separately (symlinked
+`+verify-bundle` resolution landed on `main` in [PR #86](https://github.com/andrew-bierman/fantasma/pull/86),
+closing [Issue #75](https://github.com/andrew-bierman/fantasma/issues/75)).
 
 ```bash
 (
@@ -461,7 +463,7 @@ refreshed Homebrew checkout or a historical pin.
 | Sidecar and archive | `Fantasma-0.4.19-arm64.zip.sha256` published alongside the ZIP. Archive contains `Fantasma-0.4.19/Fantasma.app` with `CFBundleShortVersionString` `0.4.19`. |
 | Cask | Version `0.4.19`, expanded URL, SHA-256, app path, and `fantasma` target matched at `andrew-bierman/homebrew-tap` commit `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960`. [Observed remote cask](https://github.com/andrew-bierman/homebrew-tap/blob/2bd7cc4fe0f4277a5ae05e5924600e73cc38f960/Casks/fantasma.rb) |
 | Homebrew | Verified on Apple M4 (`arm64`), macOS `27.3` (Build `26C62`), `Homebrew 7.0.21`, tap `2bd7cc4fe0f4277a5ae05e5924600e73cc38f960`. `brew install --cask andrew-bierman/tap/fantasma` installed `0.4.19` at `/Applications/Fantasma.app`; `/opt/homebrew/bin/fantasma -> /Applications/Fantasma.app/Contents/MacOS/Fantasma`; `codesign --verify --deep --strict` OK; `spctl -a -vv` accepted (`Notarized Developer ID`, team `666HGMV2LU`); `xcrun stapler validate` passed; `/Applications/Fantasma.app/Contents/MacOS/Fantasma +verify-bundle` passed (`Ghostty initialized using packaged resources.`). |
-| Handoff | Artifact comparison, tap sync, and live Apple silicon Homebrew install verified for `v0.4.19` ([Issue #62](https://github.com/andrew-bierman/fantasma/issues/62)). Symlinked `+verify-bundle` follow-up tracked in [Issue #75](https://github.com/andrew-bierman/fantasma/issues/75). |
+| Handoff | Artifact comparison, tap sync, and live Apple silicon Homebrew install verified for `v0.4.19` ([Issue #62](https://github.com/andrew-bierman/fantasma/issues/62)). Symlinked `+verify-bundle` resolution was subsequently fixed on `main` in [PR #86](https://github.com/andrew-bierman/fantasma/pull/86) ([Issue #75](https://github.com/andrew-bierman/fantasma/issues/75)). |
 
 ## TestFlight if required
 
