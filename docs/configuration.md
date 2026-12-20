@@ -34,7 +34,7 @@ explicit `float_*` config values always win over it.
 | `link_url` | `true` | Open clicked links (allowlisted schemes only: `http`, `https`, `mailto`) |
 | `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave` (`cmd`/`ctrl`/`alt`/`shift` + a key). Re-registers live on `+reload-config` |
 | `remember_frame` | `true` | When `false`, the float ignores `state.toml` and always places from config/defaults |
-| `float_width` / `float_height` | `560` / `360` | Default float size in points (clamped to the screen; config accepts ≥ `200` / `150`, interactive resize minimum is `320×180`) |
+| `float_width` / `float_height` | `560` / `360` | Default float size in points (clamped to the screen; minimum size `320×180` for both config and interactive resize) |
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
