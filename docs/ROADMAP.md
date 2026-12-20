@@ -3,13 +3,17 @@
 Fantasma targets Apple silicon with macOS 14 or later. The latest published
 signed GitHub release is **v0.4.19** (including `Fantasma-0.4.19-arm64.zip`,
 its `.sha256` sidecar, and matching Homebrew cask `0.4.19`), and `VERSION` on
-`main` is **0.4.21**.
+`main` is **0.4.31**.
 [Current distribution evidence](RELEASING.md#current-distribution)
 
 ## Shipped
 
 | State | What landed | Evidence |
 | --- | --- | --- |
+| Merged on main (`0.4.31`) | Hardening batch across CLI, `DebugLog`, `LastWorkingDirectory`, updater ZIP/target/timeout guards, `install.sh` signature/Gatekeeper checks, `e2e.sh` dotfile safety, release/CI workflows, app/geometry/terminal/FindBar lifecycle, and config/Ghostty/BOM/symlink handling. | [PR #96](https://github.com/andrew-bierman/fantasma/pull/96) · [PR #97](https://github.com/andrew-bierman/fantasma/pull/97) · [PR #98](https://github.com/andrew-bierman/fantasma/pull/98) · [PR #99](https://github.com/andrew-bierman/fantasma/pull/99) · [PR #100](https://github.com/andrew-bierman/fantasma/pull/100) |
+| Merged on main (`0.4.29`) | App Store Connect API key authentication for `notarytool` in `scripts/notarize.sh` and `.github/workflows/release.yml`. | [PR #101](https://github.com/andrew-bierman/fantasma/pull/101) |
+| Merged on main (`0.4.27`) | `DebugLog` newline sanitization, `DebugLogTests`, and CI shell/Python syntax checks. | [PR #88](https://github.com/andrew-bierman/fantasma/pull/88) |
+| Merged on main (`0.4.22` – `0.4.26`) | Hardening across updater (`spctl` fallback, streaming SHA-256), packaging/release scripts, geometry resize/drag/clamping, CLI symlink `+verify-bundle`/`--version`, app cwd/zoom/BusyTitle/FindBar, and config/hotkey/Settings write safety. | [PR #80](https://github.com/andrew-bierman/fantasma/pull/80) · [PR #81](https://github.com/andrew-bierman/fantasma/pull/81) · [PR #82](https://github.com/andrew-bierman/fantasma/pull/82) · [PR #83](https://github.com/andrew-bierman/fantasma/pull/83) · [PR #84](https://github.com/andrew-bierman/fantasma/pull/84) · [PR #85](https://github.com/andrew-bierman/fantasma/pull/85) · [PR #86](https://github.com/andrew-bierman/fantasma/pull/86) |
 | Merged on main (`0.4.21`) | Unit tests for `UpdateInstaller` (`Tests/FantasmaTests/UpdateInstallerTests.swift`). | [Issue #69](https://github.com/andrew-bierman/fantasma/issues/69) · [PR #71](https://github.com/andrew-bierman/fantasma/pull/71) |
 | Merged on main (`0.4.20`) | Roadmap refresh for `v0.4.19` / `0.4.20` and removal of stale Beads IDs. | [Issue #68](https://github.com/andrew-bierman/fantasma/issues/68) · [PR #70](https://github.com/andrew-bierman/fantasma/pull/70) |
 | Verified on macOS (`v0.4.19`) | Live Homebrew cask `0.4.19` install and `docs/screenshots/float.png` capture verified on Apple M4 macOS `27.3` (`Homebrew 7.0.21`). | [Issue #62](https://github.com/andrew-bierman/fantasma/issues/62) · [Homebrew receipt](RELEASING.md#v0419-artifact-comparison-and-homebrew-install) |
@@ -19,12 +23,12 @@ its `.sha256` sidecar, and matching Homebrew cask `0.4.19`), and `VERSION` on
 | Merged before `v0.4.19` | README de-slop, GitHub About metadata, and reference docs split (`docs/configuration.md`, `docs/RELEASING.md`). | [Issue #60](https://github.com/andrew-bierman/fantasma/issues/60) · [PR #61](https://github.com/andrew-bierman/fantasma/pull/61) |
 | Published in `v0.4.14` – `v0.4.19` | Native Settings, direct updates, floating and tiled terminals, Ghostty config import, writable `/Applications` install, borderless floater fix, `.sha256` enforcement, CLI help/diagnostics, and release runbooks. | [v0.4.14](https://github.com/andrew-bierman/fantasma/releases/tag/v0.4.14) · [PR #49](https://github.com/andrew-bierman/fantasma/pull/49) · [PR #50](https://github.com/andrew-bierman/fantasma/pull/50) · [PR #51](https://github.com/andrew-bierman/fantasma/pull/51) · [PR #52](https://github.com/andrew-bierman/fantasma/pull/52) · [PR #53](https://github.com/andrew-bierman/fantasma/pull/53) |
 
-`origin/main` at `427023f87b34af69090c72cd71b1a1f83f5e505b` (`VERSION` **0.4.21**)
+`origin/main` at `c41e362f6141a7df59e287cc17cc2d3801445998` (`VERSION` **0.4.31**)
 is covered by macOS CI (`swift build`, `swift test`,
 `scripts/e2e.sh --bundle-only`, live installer E2E against `v0.4.19`, and
 release drift checks).
-[Main baseline](https://github.com/andrew-bierman/fantasma/commit/427023f87b34af69090c72cd71b1a1f83f5e505b) ·
-[Commits since v0.4.19](https://github.com/andrew-bierman/fantasma/compare/v0.4.19...427023f87b34af69090c72cd71b1a1f83f5e505b)
+[Main baseline](https://github.com/andrew-bierman/fantasma/commit/c41e362f6141a7df59e287cc17cc2d3801445998) ·
+[Commits since v0.4.19](https://github.com/andrew-bierman/fantasma/compare/v0.4.19...c41e362f6141a7df59e287cc17cc2d3801445998)
 
 ## Remaining macOS-only items
 
@@ -63,12 +67,28 @@ CI via [PR #67](https://github.com/andrew-bierman/fantasma/pull/67):
 
 ## Later work
 
+- Replace unauthenticated `DistributedNotificationCenter` CLI IPC with a peer-authenticated local Unix socket/XPC transport ([Issue #89](https://github.com/andrew-bierman/fantasma/issues/89)).
 - Revisit numbered link hints and arbitrary named themes when the pinned Ghostty engine exposes the required APIs ([Engine limits](configuration.md#known-engine-limits)).
 
 ## PR triage ledger
 
 | PR | State | Summary |
 | --- | --- | --- |
+| [#101](https://github.com/andrew-bierman/fantasma/pull/101) | Merged | Authenticate `notarytool` via App Store Connect API key in `notarize.sh` and `release.yml`. |
+| [#100](https://github.com/andrew-bierman/fantasma/pull/100) | Merged | Resolve symlinked `.app` bundle, fix Cmd-click URLs, `BusyTitle` `proc_name`, summon timers, multi-monitor clamping, and `FindBar` tests (closes [#92](https://github.com/andrew-bierman/fantasma/issues/92)). |
+| [#99](https://github.com/andrew-bierman/fantasma/pull/99) | Merged | Verify signatures in `install.sh`, protect `e2e.sh` symlinked dotfiles, harden release/CI scripts and offline tests (closes [#91](https://github.com/andrew-bierman/fantasma/issues/91)). |
+| [#98](https://github.com/andrew-bierman/fantasma/pull/98) | Merged | Guard updater ZIP extraction, validate `.app` targets, add timeouts, and harden `UpdateChecker` (closes [#90](https://github.com/andrew-bierman/fantasma/issues/90)). |
+| [#97](https://github.com/andrew-bierman/fantasma/pull/97) | Merged | Harden config command quoting, Ghostty import, CR/CRLF/BOM & symlink saves, `hasInvalidHotkey`, and `ThemePair` (closes [#93](https://github.com/andrew-bierman/fantasma/issues/93)). |
+| [#96](https://github.com/andrew-bierman/fantasma/pull/96) | Merged | Harden `+verify-bundle`, CLI flag parsing, `DebugLog`, and `LastWorkingDirectory` (closes [#94](https://github.com/andrew-bierman/fantasma/issues/94)). |
+| [#88](https://github.com/andrew-bierman/fantasma/pull/88) | Merged | Sanitize `DebugLog` newlines, add `DebugLogTests`, and add CI syntax checks. |
+| [#86](https://github.com/andrew-bierman/fantasma/pull/86) | Merged | Resolve `+verify-bundle` symlinks, add `--version`, and harden CLI parsing (closes [#75](https://github.com/andrew-bierman/fantasma/issues/75)). |
+| [#85](https://github.com/andrew-bierman/fantasma/pull/85) | Merged | Deterministic Ghostty padding, hotkey validation, and safe Settings writes (closes [#78](https://github.com/andrew-bierman/fantasma/issues/78)). |
+| [#84](https://github.com/andrew-bierman/fantasma/pull/84) | Merged | Preserve float cwd, fix Cmd+ zoom, activation, `BusyTitle`, and `FindBar` (closes [#77](https://github.com/andrew-bierman/fantasma/issues/77)). |
+| [#83](https://github.com/andrew-bierman/fantasma/pull/83) | Merged | Fix top-edge resize, drag oscillation, float clamping, and CRLF state (closes [#76](https://github.com/andrew-bierman/fantasma/issues/76)). |
+| [#82](https://github.com/andrew-bierman/fantasma/pull/82) | Merged | Refresh release, roadmap, config, and agent docs for `v0.4.19+` (closes [#72](https://github.com/andrew-bierman/fantasma/issues/72)). |
+| [#81](https://github.com/andrew-bierman/fantasma/pull/81) | Merged | Harden release, build, installer, and E2E scripts (closes [#73](https://github.com/andrew-bierman/fantasma/issues/73)). |
+| [#80](https://github.com/andrew-bierman/fantasma/pull/80) | Merged | Add macOS 14 `spctl` fallback, streaming SHA-256, and symlink validation in updater (closes [#74](https://github.com/andrew-bierman/fantasma/issues/74)). |
+| [#79](https://github.com/andrew-bierman/fantasma/pull/79) | Merged | Capture `float.png` screenshot on macOS and verify Homebrew cask (closes [#62](https://github.com/andrew-bierman/fantasma/issues/62)). |
 | [#71](https://github.com/andrew-bierman/fantasma/pull/71) | Merged | Unit tests for `UpdateInstaller` (`Tests/FantasmaTests/UpdateInstallerTests.swift`, closes [#69](https://github.com/andrew-bierman/fantasma/issues/69)). |
 | [#70](https://github.com/andrew-bierman/fantasma/pull/70) | Merged | Refresh roadmap for `v0.4.19`/`0.4.20` and remove stale Beads IDs (closes [#68](https://github.com/andrew-bierman/fantasma/issues/68)). |
 | [#67](https://github.com/andrew-bierman/fantasma/pull/67) | Merged | Live installer E2E, release asset verification, and version drift CI checks (fixes [#63](https://github.com/andrew-bierman/fantasma/issues/63)). |
