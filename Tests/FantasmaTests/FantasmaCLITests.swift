@@ -129,7 +129,10 @@ final class FantasmaCLITests: XCTestCase {
 
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { _, _ in posted = true },
+                send: { _ in
+                    posted = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { stdoutLines.append($0) },
                 stderr: { stderrLines.append($0) }
             )
@@ -179,15 +182,14 @@ final class FantasmaCLITests: XCTestCase {
         ]
 
         for args in invocations {
-            var postedName: Notification.Name?
-            var postedInfo: [AnyHashable: Any]?
+            var sentRequest: IPCRequest?
             var stderrLines: [String] = []
 
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { name, userInfo in
-                    postedName = name
-                    postedInfo = userInfo
+                send: { request in
+                    sentRequest = request
+                    return .success(IPCResponse(ok: true))
                 },
                 stdout: { _ in },
                 stderr: { stderrLines.append($0) }
@@ -195,8 +197,7 @@ final class FantasmaCLITests: XCTestCase {
 
             XCTAssertEqual(exitCode, 0, "Expected exit 0 for \(args)")
             XCTAssertTrue(stderrLines.isEmpty, "Unexpected stderr for \(args): \(stderrLines)")
-            XCTAssertEqual(postedName, .fantasmaNewWindow, "Wrong notification for \(args)")
-            XCTAssertEqual(postedInfo as? [String: String], ["command": "htop"], "Wrong userInfo for \(args)")
+            XCTAssertEqual(sentRequest, IPCRequest(action: .newWindow, command: "htop"), "Wrong IPC request for \(args)")
         }
     }
 
@@ -218,7 +219,10 @@ final class FantasmaCLITests: XCTestCase {
 
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { _, _ in posted = true },
+                send: { _ in
+                    posted = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { _ in },
                 stderr: { stderrLines.append($0) }
             )
@@ -232,16 +236,15 @@ final class FantasmaCLITests: XCTestCase {
         }
     }
 
-    func testToggleFloatPassesOneShotFrameUserInfoAndRejectsInvalidValues() {
-        var postedName: Notification.Name?
-        var postedInfo: [AnyHashable: Any]?
+    func testToggleFloatPassesOneShotFrameAndRejectsInvalidValues() {
+        var sentRequest: IPCRequest?
         var stderrLines: [String] = []
 
         let exitCode = FantasmaCLI.handle(
             ["+toggle-float", "--width", "600", "--height", "400", "--x", "100", "--y", "80"],
-            post: { name, userInfo in
-                postedName = name
-                postedInfo = userInfo
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
             },
             stdout: { _ in },
             stderr: { stderrLines.append($0) }
@@ -249,50 +252,48 @@ final class FantasmaCLITests: XCTestCase {
 
         XCTAssertEqual(exitCode, 0)
         XCTAssertTrue(stderrLines.isEmpty)
-        XCTAssertEqual(postedName, .fantasmaToggleFloat)
         XCTAssertEqual(
-            postedInfo as? [String: String],
-            ["width": "600", "height": "400", "x": "100", "y": "80"]
+            sentRequest,
+            IPCRequest(action: .toggleFloat, frame: IPCFrameOverride(x: 100, y: 80, width: 600, height: 400))
         )
         XCTAssertEqual(
-            FantasmaCLI.parseOneShotFrame(from: postedInfo),
+            sentRequest?.frame?.toFloatFrameState(),
             FloatFrameState(x: 100, y: 80, width: 600, height: 400)
         )
 
         // Also test --key=value form and plain +toggle-float without frame flags.
-        postedName = nil
-        postedInfo = nil
+        sentRequest = nil
         let equalsExit = FantasmaCLI.handle(
             ["+toggle-float", "--width=500", "--y=40"],
-            post: { name, userInfo in
-                postedName = name
-                postedInfo = userInfo
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
             },
             stdout: { _ in },
             stderr: { stderrLines.append($0) }
         )
         XCTAssertEqual(equalsExit, 0)
-        XCTAssertEqual(postedName, .fantasmaToggleFloat)
-        XCTAssertEqual(postedInfo as? [String: String], ["width": "500", "y": "40"])
         XCTAssertEqual(
-            FantasmaCLI.parseOneShotFrame(from: postedInfo),
+            sentRequest,
+            IPCRequest(action: .toggleFloat, frame: IPCFrameOverride(x: nil, y: 40, width: 500, height: nil))
+        )
+        XCTAssertEqual(
+            sentRequest?.frame?.toFloatFrameState(),
             FloatFrameState(x: nil, y: 40, width: 500, height: nil)
         )
 
-        postedName = nil
-        postedInfo = ["sentinel": "1"]
+        sentRequest = nil
         let plainExit = FantasmaCLI.handle(
             ["+toggle-float"],
-            post: { name, userInfo in
-                postedName = name
-                postedInfo = userInfo
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
             },
             stdout: { _ in },
             stderr: { stderrLines.append($0) }
         )
         XCTAssertEqual(plainExit, 0)
-        XCTAssertEqual(postedName, .fantasmaToggleFloat)
-        XCTAssertNil(postedInfo)
+        XCTAssertEqual(sentRequest, IPCRequest(action: .toggleFloat, frame: nil))
 
         // Invalid and missing frame flag values return exit code 2.
         let invalidFrameCases: [([String], String)] = [
@@ -304,15 +305,18 @@ final class FantasmaCLITests: XCTestCase {
         ]
         for (args, expectedError) in invalidFrameCases {
             var err: [String] = []
-            var didPost = false
+            var didSend = false
             let code = FantasmaCLI.handle(
                 args,
-                post: { _, _ in didPost = true },
+                send: { _ in
+                    didSend = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { _ in },
                 stderr: { err.append($0) }
             )
             XCTAssertEqual(code, 2, "Expected exit 2 for \(args)")
-            XCTAssertFalse(didPost, "Should not post IPC for \(args)")
+            XCTAssertFalse(didSend, "Should not send IPC for \(args)")
             XCTAssertTrue(
                 err.joined(separator: "\n").contains(expectedError),
                 "Expected '\(expectedError)' for \(args), got \(err)"
@@ -837,22 +841,20 @@ final class FantasmaCLITests: XCTestCase {
             (["+new-window", "-e", "-e"], "-e"),
         ]
         for (args, expectedCommand) in newWindowCases {
-            var postedName: Notification.Name?
-            var postedInfo: [AnyHashable: Any]?
+            var sentRequest: IPCRequest?
             var stderrLines: [String] = []
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { name, userInfo in
-                    postedName = name
-                    postedInfo = userInfo
+                send: { request in
+                    sentRequest = request
+                    return .success(IPCResponse(ok: true))
                 },
                 stdout: { _ in },
                 stderr: { stderrLines.append($0) }
             )
             XCTAssertEqual(exitCode, 0, "Expected exit 0 for \(args)")
             XCTAssertTrue(stderrLines.isEmpty, "Unexpected stderr for \(args): \(stderrLines)")
-            XCTAssertEqual(postedName, .fantasmaNewWindow)
-            XCTAssertEqual(postedInfo as? [String: String], ["command": expectedCommand])
+            XCTAssertEqual(sentRequest, IPCRequest(action: .newWindow, command: expectedCommand))
         }
     }
 
@@ -872,7 +874,10 @@ final class FantasmaCLITests: XCTestCase {
             var posted = false
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { _, _ in posted = true },
+                send: { _ in
+                    posted = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { _ in },
                 stderr: { stderrLines.append($0) }
             )
@@ -900,7 +905,10 @@ final class FantasmaCLITests: XCTestCase {
             var posted = false
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { _, _ in posted = true },
+                send: { _ in
+                    posted = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { _ in },
                 stderr: { stderrLines.append($0) }
             )
@@ -913,37 +921,27 @@ final class FantasmaCLITests: XCTestCase {
         }
 
         // Zero and negative coordinates remain valid for --x / --y.
-        var postedInfo: [AnyHashable: Any]?
+        var sentRequest: IPCRequest?
         let coordExit = FantasmaCLI.handle(
             ["+toggle-float", "--x", "0", "--y", "-20"],
-            post: { _, userInfo in postedInfo = userInfo },
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
+            },
             stdout: { _ in },
             stderr: { _ in }
         )
         XCTAssertEqual(coordExit, 0)
-        XCTAssertEqual(postedInfo as? [String: String], ["x": "0", "y": "-20"])
+        XCTAssertEqual(sentRequest, IPCRequest(action: .toggleFloat, frame: IPCFrameOverride(x: 0, y: -20)))
 
-        // parseOneShotFrame rejects booleans, non-exact / non-finite NSNumbers, and non-positive dimensions.
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["width": NSNumber(value: true)]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["height": NSNumber(value: false)]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["x": true]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["width": NSNumber(value: 12.5)]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["height": NSNumber(value: Double.infinity)]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["y": NSNumber(value: Double.nan)]))
-        XCTAssertNil(FantasmaCLI.parseOneShotFrame(from: ["width": 0, "height": -5]))
+        // IPCFrameOverride.toFloatFrameState drops non-positive dimensions defensively.
+        XCTAssertNil(IPCFrameOverride(width: 0, height: -5).toFloatFrameState())
         XCTAssertEqual(
-            FantasmaCLI.parseOneShotFrame(from: ["width": "0", "height": "-5", "x": 10]),
+            IPCFrameOverride(x: 10, width: 0, height: -5).toFloatFrameState(),
             FloatFrameState(x: 10, y: nil, width: nil, height: nil)
         )
-
-        // Exact integer NSNumbers, Swift Ints, and numeric Strings still parse.
         XCTAssertEqual(
-            FantasmaCLI.parseOneShotFrame(from: [
-                "width": NSNumber(value: 600),
-                "height": NSNumber(value: 400.0),
-                "x": 0,
-                "y": "-10",
-            ]),
+            IPCFrameOverride(x: 0, y: -10, width: 600, height: 400).toFloatFrameState(),
             FloatFrameState(x: 0, y: -10, width: 600, height: 400)
         )
     }
@@ -974,7 +972,10 @@ final class FantasmaCLITests: XCTestCase {
             var posted = false
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { _, _ in posted = true },
+                send: { _ in
+                    posted = true
+                    return .success(IPCResponse(ok: true))
+                },
                 stdout: { stdoutLines.append($0) },
                 stderr: { stderrLines.append($0) }
             )
@@ -988,32 +989,63 @@ final class FantasmaCLITests: XCTestCase {
 
     func testHappyPathIPCDispatchListThemesAndShowConfigOptionalFields() throws {
         // +settings, +reload-config, +new-window (no -e), --new-window (no -e)
-        let ipcCases: [([String], Notification.Name)] = [
-            (["+settings"], .fantasmaOpenSettings),
-            (["+reload-config"], .fantasmaReloadConfig),
-            (["+new-window"], .fantasmaNewWindow),
-            (["--new-window"], .fantasmaNewWindow),
+        let ipcCases: [([String], IPCAction)] = [
+            (["+settings"], .openSettings),
+            (["+reload-config"], .reloadConfig),
+            (["+new-window"], .newWindow),
+            (["--new-window"], .newWindow),
         ]
-        for (args, expectedNotification) in ipcCases {
-            var postedName: Notification.Name?
-            var postedInfo: [AnyHashable: Any]? = ["sentinel": "1"]
+        for (args, expectedAction) in ipcCases {
+            var sentRequest: IPCRequest?
             var stdoutLines: [String] = []
             var stderrLines: [String] = []
 
             let exitCode = FantasmaCLI.handle(
                 args,
-                post: { name, userInfo in
-                    postedName = name
-                    postedInfo = userInfo
+                send: { request in
+                    sentRequest = request
+                    return .success(IPCResponse(ok: true))
                 },
                 stdout: { stdoutLines.append($0) },
                 stderr: { stderrLines.append($0) }
             )
             XCTAssertEqual(exitCode, 0, "Expected exit 0 for \(args)")
-            XCTAssertEqual(postedName, expectedNotification)
-            XCTAssertNil(postedInfo, "Expected nil userInfo for \(args)")
+            XCTAssertEqual(sentRequest, IPCRequest(action: expectedAction))
             XCTAssertTrue(stdoutLines.isEmpty)
             XCTAssertTrue(stderrLines.isEmpty)
+        }
+
+        // IPC delivery failures and server rejections surface on stderr with exit code 1.
+        do {
+            var errLines: [String] = []
+            let notRunningCode = FantasmaCLI.handle(
+                ["+toggle-float"],
+                send: { _ in .failure(.notRunning) },
+                stdout: { _ in },
+                stderr: { errLines.append($0) }
+            )
+            XCTAssertEqual(notRunningCode, 1)
+            XCTAssertEqual(errLines, [FantasmaIPCError.notRunning.localizedDescription])
+
+            var authErrLines: [String] = []
+            let unauthCode = FantasmaCLI.handle(
+                ["+new-window", "-e", "id"],
+                send: { _ in .failure(.unauthorized("signature mismatch")) },
+                stdout: { _ in },
+                stderr: { authErrLines.append($0) }
+            )
+            XCTAssertEqual(unauthCode, 1)
+            XCTAssertEqual(authErrLines, [FantasmaIPCError.unauthorized("signature mismatch").localizedDescription])
+
+            var rejectedErrLines: [String] = []
+            let rejectedCode = FantasmaCLI.handle(
+                ["+reload-config"],
+                send: { _ in .success(IPCResponse(ok: false, error: "Fantasma is shutting down.")) },
+                stdout: { _ in },
+                stderr: { rejectedErrLines.append($0) }
+            )
+            XCTAssertEqual(rejectedCode, 1)
+            XCTAssertEqual(rejectedErrLines, ["Fantasma is shutting down."])
         }
 
         // +list-themes (GhosttyThemeCatalog may be empty at runtime; verify exit 0, no stderr, and sorted output)

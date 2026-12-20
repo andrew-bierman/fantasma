@@ -1,5 +1,4 @@
 import AppKit
-import CoreFoundation
 import Foundation
 import GhosttyTerminal
 import GhosttyTheme
@@ -8,8 +7,9 @@ import GhosttyTheme
 /// `fantasma +new-window`, `+toggle-float`, `+show-config`, `+list-themes`,
 /// `+settings`, `+reload-config`, `+verify-bundle`, `+version` (`--version` / `-v`),
 /// `+help` (`--help` / `-h`).
-/// Actions are posted over DistributedNotificationCenter to the running
-/// instance, or handled locally and printed when no instance is needed.
+/// Actions are sent synchronously over a peer-authenticated per-user Unix
+/// domain socket (`FantasmaIPC`) to the running instance, or handled locally
+/// and printed when no instance is needed.
 enum FantasmaCLI {
     enum ParseError: Error, Equatable {
         case unknownOption(String)
@@ -208,49 +208,6 @@ enum FantasmaCLI {
         return .success(frame)
     }
 
-    static func oneShotFrameUserInfo(_ frame: FloatFrameState) -> [String: String]? {
-        var info: [String: String] = [:]
-        if let width = frame.width { info["width"] = String(width) }
-        if let height = frame.height { info["height"] = String(height) }
-        if let x = frame.x { info["x"] = String(x) }
-        if let y = frame.y { info["y"] = String(y) }
-        return info.isEmpty ? nil : info
-    }
-
-    static func parseOneShotFrame(from userInfo: [AnyHashable: Any]?) -> FloatFrameState? {
-        guard let userInfo else { return nil }
-        func intValue(for key: String) -> Int? {
-            guard let raw = userInfo[key] else { return nil }
-            if let string = raw as? String {
-                return Int(string)
-            }
-            if raw is Bool {
-                return nil
-            }
-            if let number = raw as? NSNumber {
-                if CFGetTypeID(number) == CFBooleanGetTypeID() {
-                    return nil
-                }
-                let doubleValue = number.doubleValue
-                guard doubleValue.isFinite, doubleValue == floor(doubleValue) else {
-                    return nil
-                }
-                return Int(exactly: number)
-            }
-            return nil
-        }
-        let frame = FloatFrameState(
-            x: intValue(for: "x"),
-            y: intValue(for: "y"),
-            width: intValue(for: "width").flatMap { $0 > 0 ? $0 : nil },
-            height: intValue(for: "height").flatMap { $0 > 0 ? $0 : nil }
-        )
-        if frame.x == nil, frame.y == nil, frame.width == nil, frame.height == nil {
-            return nil
-        }
-        return frame
-    }
-
     /// Resolves symlinks on `executablePath` (e.g. `/opt/homebrew/bin/fantasma`
     /// or `~/.local/bin/fantasma`) to locate `<App>.app` when the binary lives at
     /// `<App>.app/Contents/MacOS/<Binary>`, falling back to `bundleURL` if it is
@@ -329,8 +286,8 @@ enum FantasmaCLI {
         version: String? = nil,
         executablePath: String = Bundle.main.executablePath ?? CommandLine.arguments.first ?? "",
         bundleURL: URL = Bundle.main.bundleURL,
-        post: (Notification.Name, [AnyHashable: Any]?) -> Void = { name, userInfo in
-            FantasmaCLI.postNotification(name, userInfo: userInfo)
+        send: (IPCRequest) -> Result<IPCResponse, FantasmaIPCError> = { request in
+            FantasmaIPCClient.send(request)
         },
         stdout: (String) -> Void = { print($0) },
         stderr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
@@ -365,31 +322,41 @@ enum FantasmaCLI {
                 case .failure(let error):
                     return reportParseError(error, stderr: stderr)
                 case .success(let command):
-                    let userInfo: [AnyHashable: Any]? = command.map { ["command": $0] }
-                    post(.fantasmaNewWindow, userInfo)
-                    return 0
+                    return dispatchIPC(
+                        IPCRequest(action: .newWindow, command: command),
+                        send: send,
+                        stderr: stderr
+                    )
                 }
             case "+toggle-float":
                 switch parseFrameFlags(rest) {
                 case .failure(let error):
                     return reportParseError(error, stderr: stderr)
                 case .success(let frame):
-                    let userInfo: [AnyHashable: Any]? = oneShotFrameUserInfo(frame)
-                    post(.fantasmaToggleFloat, userInfo)
-                    return 0
+                    return dispatchIPC(
+                        IPCRequest(action: .toggleFloat, frame: IPCFrameOverride(from: frame)),
+                        send: send,
+                        stderr: stderr
+                    )
                 }
             case "+settings":
                 if let extra = rest.first {
                     return reportParseError(.unknownOption(extra), stderr: stderr)
                 }
-                post(.fantasmaOpenSettings, nil)
-                return 0
+                return dispatchIPC(
+                    IPCRequest(action: .openSettings),
+                    send: send,
+                    stderr: stderr
+                )
             case "+reload-config":
                 if let extra = rest.first {
                     return reportParseError(.unknownOption(extra), stderr: stderr)
                 }
-                post(.fantasmaReloadConfig, nil)
-                return 0
+                return dispatchIPC(
+                    IPCRequest(action: .reloadConfig),
+                    send: send,
+                    stderr: stderr
+                )
             case "+show-config":
                 if let extra = rest.first {
                     return reportParseError(.unknownOption(extra), stderr: stderr)
@@ -661,15 +628,22 @@ enum FantasmaCLI {
         return 2
     }
 
-    static func postNotification(_ name: Notification.Name, userInfo: [AnyHashable: Any]? = nil) {
-        // deliverImmediately is required: default posts are tied to the
-        // poster's app context and get dropped by the fast-exiting CLI
-        // process before notifyd delivers them.
-        DistributedNotificationCenter.default().postNotificationName(
-            name, object: nil, userInfo: userInfo, deliverImmediately: true
-        )
-        // Only IPC posts need a brief settle before exit; local commands return immediately.
-        usleep(20_000)
+    private static func dispatchIPC(
+        _ request: IPCRequest,
+        send: (IPCRequest) -> Result<IPCResponse, FantasmaIPCError>,
+        stderr: (String) -> Void
+    ) -> Int32 {
+        switch send(request) {
+        case .success(let response):
+            if response.ok {
+                return 0
+            }
+            stderr(response.error ?? "Fantasma rejected the IPC request.")
+            return 1
+        case .failure(let error):
+            stderr(error.localizedDescription)
+            return 1
+        }
     }
 
     private static func printShowConfig(
