@@ -203,4 +203,243 @@ final class SettingsTests: XCTestCase {
         try FantasmaConfigLoader.saveSettings(cleared.changes(from: savedValues), path: path.path)
         XCTAssertNil(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path).command)
     }
+
+    func testQuotedCommandRoundTripsLosslesslyThroughSettings() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let commands = [
+            #""/Users/me/My Scripts/start.sh""#,
+            "'/Users/me/My Scripts/start.sh'",
+            #""/path/a" "/path/b""#,
+            #"echo "hello \"world\"""#,
+            #""/bin/sh" -c "echo a\\b""#,
+        ]
+
+        for command in commands {
+            let original = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+            var edited = original
+            edited.command = command
+            try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path.path)
+
+            let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+            XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics for \(command): \(result.diagnostics)")
+            XCTAssertEqual(result.config.command, command)
+            XCTAssertEqual(SettingsValues(result.config).command, command)
+        }
+    }
+
+    func testSaveSettingsPreservesCROnlyCRLFAndUTF8BOM() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        // CR-only (\r) file must preserve every line and line ending style.
+        let crPath = directory.appendingPathComponent("cr.conf")
+        try "theme = Dracula\rfont_size = 14\r".write(to: crPath, atomically: true, encoding: .utf8)
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "padding": "12"], path: crPath.path)
+        XCTAssertEqual(
+            try String(contentsOf: crPath, encoding: .utf8),
+            "theme = Nord\rfont_size = 14\rpadding = 12\r"
+        )
+        let crLoaded = FantasmaConfigLoader.loadWithDiagnostics(path: crPath.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(crLoaded.diagnostics.isEmpty)
+        XCTAssertEqual(crLoaded.config.theme, "Nord")
+        XCTAssertEqual(crLoaded.config.fontSize, 14)
+        XCTAssertEqual(crLoaded.config.padding, 12)
+
+        // CRLF file without trailing newline must not introduce bare LF endings.
+        let crlfPath = directory.appendingPathComponent("crlf.conf")
+        try "theme = Dracula\r\nfont_size = 14".write(to: crlfPath, atomically: true, encoding: .utf8)
+        try FantasmaConfigLoader.saveSettings(["padding": "10"], path: crlfPath.path)
+        XCTAssertEqual(
+            try String(contentsOf: crlfPath, encoding: .utf8),
+            "theme = Dracula\r\nfont_size = 14\r\npadding = 10\r\n"
+        )
+
+        // UTF-8 BOM on line 1 must still match the first key and remain readable.
+        let bomPath = directory.appendingPathComponent("bom.conf")
+        try Data("\u{FEFF}theme = Dracula\nfont_size = 14\n".utf8).write(to: bomPath)
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: bomPath.path)
+        XCTAssertEqual(
+            try Data(contentsOf: bomPath),
+            Data("\u{FEFF}theme = Nord\nfont_size = 14\n".utf8)
+        )
+        let bomLoaded = FantasmaConfigLoader.loadWithDiagnostics(path: bomPath.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(bomLoaded.diagnostics.isEmpty)
+        XCTAssertEqual(bomLoaded.config.theme, "Nord")
+    }
+
+    func testClearingGhosttyInheritedCommandAndFontFamilyPersistsOverride() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("ghostty.conf")
+        try """
+        command = /usr/bin/env fish
+        font-family = JetBrains Mono
+        """.write(to: ghostty, atomically: true, encoding: .utf8)
+
+        let initial = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+        XCTAssertEqual(initial.command, "/usr/bin/env fish")
+
+        var cleared = initial
+        cleared.command = ""
+        try FantasmaConfigLoader.saveSettings(cleared.changes(from: initial), path: path.path)
+        try FantasmaConfigLoader.saveSettings(["font_family": ""], path: path.path)
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertNil(result.config.command)
+        XCTAssertNil(result.config.fontFamily)
+        XCTAssertEqual(SettingsValues(result.config).command, "")
+    }
+
+    func testSaveSettingsPreservesDanglingSymlinkAndRejectsCyclicSymlink() throws {
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let linkDir = directory.appendingPathComponent("links")
+        try fm.createDirectory(at: linkDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: directory) }
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+
+        let link = linkDir.appendingPathComponent("fantasma.conf")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: "../targets/nested/fantasma.conf")
+
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "menu_bar_icon": "false"], path: link.path)
+        let attrs = try fm.attributesOfItem(atPath: link.path)
+        XCTAssertEqual(attrs[.type] as? FileAttributeType, .typeSymbolicLink)
+
+        let target = directory.appendingPathComponent("targets/nested/fantasma.conf")
+        XCTAssertTrue(fm.fileExists(atPath: target.path))
+        let loaded = FantasmaConfigLoader.load(path: link.path, ghosttyPath: ghostty.path)
+        XCTAssertEqual(loaded.theme, "Nord")
+        XCTAssertFalse(loaded.menuBarIcon)
+
+        let loopA = directory.appendingPathComponent("loop-a.conf")
+        let loopB = directory.appendingPathComponent("loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopA.path, withDestinationPath: "loop-b.conf")
+        try fm.createSymbolicLink(atPath: loopB.path, withDestinationPath: "loop-a.conf")
+        XCTAssertThrowsError(
+            try FantasmaConfigLoader.saveSettings(["theme": "Nord"], path: loopA.path)
+        )
+    }
+
+    func testSymlinkedConfigDirectoryWithRelativeParentSymlinkTarget() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let dotfilesDir = root.appendingPathComponent("dotfiles/fantasma")
+        let configParent = root.appendingPathComponent("config")
+        try fm.createDirectory(at: dotfilesDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: configParent, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let ghostty = root.appendingPathComponent("missing-ghostty.conf")
+
+        // config/fantasma -> ../dotfiles/fantasma
+        let symlinkedConfigDir = configParent.appendingPathComponent("fantasma")
+        try fm.createSymbolicLink(
+            atPath: symlinkedConfigDir.path,
+            withDestinationPath: "../dotfiles/fantasma"
+        )
+        // dotfiles/fantasma/fantasma.conf -> ../shared/fantasma.conf (dangling initially)
+        let nestedLink = dotfilesDir.appendingPathComponent("fantasma.conf")
+        try fm.createSymbolicLink(
+            atPath: nestedLink.path,
+            withDestinationPath: "../shared/fantasma.conf"
+        )
+
+        let configPath = symlinkedConfigDir.appendingPathComponent("fantasma.conf").path
+        let realTarget = root.appendingPathComponent("dotfiles/shared/fantasma.conf")
+        let wrongLexicalTarget = root.appendingPathComponent("config/shared/fantasma.conf")
+
+        _ = try FantasmaConfigLoader.ensureDefaultFile(path: configPath)
+        XCTAssertTrue(fm.fileExists(atPath: realTarget.path))
+        XCTAssertFalse(fm.fileExists(atPath: wrongLexicalTarget.path))
+        XCTAssertEqual(
+            try String(contentsOf: realTarget, encoding: .utf8),
+            FantasmaConfigLoader.defaultTemplateText()
+        )
+
+        try FantasmaConfigLoader.saveSettings(["theme": "Nord", "menu_bar_icon": "false"], path: configPath)
+        let linkAttrs = try fm.attributesOfItem(atPath: nestedLink.path)
+        XCTAssertEqual(linkAttrs[.type] as? FileAttributeType, .typeSymbolicLink)
+        XCTAssertFalse(fm.fileExists(atPath: wrongLexicalTarget.path))
+
+        let loaded = FantasmaConfigLoader.loadWithDiagnostics(path: configPath, ghosttyPath: ghostty.path)
+        XCTAssertTrue(loaded.primaryReadable)
+        XCTAssertTrue(loaded.diagnostics.isEmpty, "Unexpected diagnostics: \(loaded.diagnostics)")
+        XCTAssertEqual(loaded.config.theme, "Nord")
+        XCTAssertFalse(loaded.config.menuBarIcon)
+    }
+
+    func testSettingsValuesNumericOffsetAndDuplicateModifierEdgeCases() throws {
+        let original = SettingsValues(FantasmaConfig())
+
+        // Integer overflow is rejected on geometry and offsets.
+        var overflowWidth = original
+        overflowWidth.width = "99999999999999999999999999"
+        XCTAssertThrowsError(try overflowWidth.changes(from: original))
+
+        var overflowOffsets = original
+        overflowOffsets.x = "99999999999999999999999999"
+        overflowOffsets.y = "10"
+        XCTAssertThrowsError(try overflowOffsets.changes(from: original))
+
+        // Decimals are rejected.
+        var decimalHeight = original
+        decimalHeight.height = "360.5"
+        XCTAssertThrowsError(try decimalHeight.changes(from: original))
+
+        var decimalOffsets = original
+        decimalOffsets.x = "12.5"
+        decimalOffsets.y = "20"
+        XCTAssertThrowsError(try decimalOffsets.changes(from: original))
+
+        // Negative width/height are rejected, while negative offsets are valid (multi-display).
+        var negativeWidth = original
+        negativeWidth.width = "-400"
+        XCTAssertThrowsError(try negativeWidth.changes(from: original))
+
+        var negativeHeight = original
+        negativeHeight.height = "-200"
+        XCTAssertThrowsError(try negativeHeight.changes(from: original))
+
+        var negativeOffsets = original
+        negativeOffsets.x = "-120"
+        negativeOffsets.y = "-40"
+        XCTAssertEqual(
+            try negativeOffsets.changes(from: original),
+            ["float_x": "-120", "float_y": "-40"]
+        )
+
+        // Partial offsets (either side blank or whitespace-only) are rejected.
+        var yOnly = original
+        yOnly.y = "50"
+        XCTAssertThrowsError(try yOnly.changes(from: original))
+
+        var whitespaceX = original
+        whitespaceX.x = "   "
+        whitespaceX.y = "50"
+        XCTAssertThrowsError(try whitespaceX.changes(from: original))
+
+        var withOffsets = FantasmaConfig()
+        withOffsets.floatX = 100
+        withOffsets.floatY = 200
+        let offsetOriginal = SettingsValues(withOffsets)
+        var partialClear = offsetOriginal
+        partialClear.x = ""
+        XCTAssertThrowsError(try partialClear.changes(from: offsetOriginal))
+
+        // Duplicate modifiers in hotkey are rejected.
+        var duplicateMod = original
+        duplicateMod.hotkey = "cmd+cmd+grave"
+        XCTAssertThrowsError(try duplicateMod.changes(from: original))
+
+        duplicateMod.hotkey = "alt+opt+space"
+        XCTAssertThrowsError(try duplicateMod.changes(from: original))
+    }
 }
