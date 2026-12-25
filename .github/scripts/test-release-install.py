@@ -687,8 +687,12 @@ echo mutated > "$CONFIG_PATH"
 echo mutated > "$STATE_PATH"
 {body}
 """
+        # A file, as in real use: bash 3.2 skips the EXIT trap when the last
+        # command of a `bash -c` string kills its own shell.
+        script_file = root / "script.sh"
+        script_file.write_text(script, encoding="utf-8")
         return subprocess.run(
-            ["bash", "-c", script],
+            ["bash", str(script_file)],
             env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"},
             capture_output=True,
             text=True,
