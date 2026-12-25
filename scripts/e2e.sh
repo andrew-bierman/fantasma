@@ -213,7 +213,7 @@ backup_file() {
 restore_file() {
   local dst="$1" name="$2"
   [[ -f "$BACKUP_DIR/$name.ready" ]] || return 0
-  rm -f "$dst"
+  rm -f "$dst" || return 1
   if [[ -L "$BACKUP_DIR/$name.link" ]]; then
     mkdir -p "$(dirname "$dst")"
     cp -pRP "$BACKUP_DIR/$name.link" "$dst"
@@ -224,12 +224,20 @@ restore_file() {
 }
 
 cleanup() {
+  # A second Ctrl-C must not stop the user's config from being restored.
+  trap '' HUP INT TERM
+  local restored=1
   pkill -x Fantasma 2>/dev/null || true
   sleep 0.5
-  restore_file "$CONFIG_PATH" "fantasma.conf"
-  restore_file "$STATE_PATH" "state.toml"
-  rm -rf "$BACKUP_DIR" "$E2E_WORK_DIR"
+  restore_file "$CONFIG_PATH" "fantasma.conf" || restored=0
+  restore_file "$STATE_PATH" "state.toml" || restored=0
+  rm -rf "$E2E_WORK_DIR"
   cleanup_temp_dirs
+  if [[ "$restored" -eq 0 ]]; then
+    echo "Could not restore config/state; backup kept at $BACKUP_DIR" >&2
+    exit 1
+  fi
+  rm -rf "$BACKUP_DIR"
 }
 trap cleanup EXIT
 

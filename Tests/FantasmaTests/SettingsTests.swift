@@ -58,6 +58,17 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file), bytes)
     }
 
+    func testSavingPreservesRestrictiveFileMode() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        try "theme = Dracula\n".write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        try FantasmaConfigLoader.saveSettings(["menu_bar_icon": "false"], path: file.path)
+        let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+        let mode = try XCTUnwrap((attributes[.posixPermissions] as? NSNumber)?.uint16Value)
+        XCTAssertEqual(mode & 0o777, 0o600)
+    }
+
     func testInvalidGeometryAndShortcutDoNotProduceEdits() throws {
         let original = SettingsValues(FantasmaConfig())
         var edited = original

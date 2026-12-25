@@ -277,6 +277,13 @@ enum FantasmaCLI {
         """
     }
 
+    /// Uses the throwing write: `FileHandle.write(_:)` raises an Objective-C
+    /// exception when stderr is closed (`2>&-`), which would abort the process
+    /// instead of returning the documented exit status.
+    static func writeStandardError(_ line: String) {
+        try? FileHandle.standardError.write(contentsOf: Data((line + "\n").utf8))
+    }
+
     /// Returns `nil` when the arguments should launch the GUI app, or an
     /// exit status (`0`, `1`, or `2`) when handled as a CLI command or error.
     static func handle(
@@ -290,7 +297,7 @@ enum FantasmaCLI {
             FantasmaIPCClient.send(request)
         },
         stdout: (String) -> Void = { print($0) },
-        stderr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+        stderr: (String) -> Void = { FantasmaCLI.writeStandardError($0) }
     ) -> Int32? {
         if isHelpRequest(arguments) {
             stdout(usageText())
@@ -404,7 +411,7 @@ enum FantasmaCLI {
         initializeTerminal: (() -> Void)? = nil,
         resourceDirectories: (() -> [URL?])? = nil,
         stdout: (String) -> Void = { print($0) },
-        stderr: (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+        stderr: (String) -> Void = { FantasmaCLI.writeStandardError($0) }
     ) -> Int32 {
         guard let appBundleURL = resolveAppBundleURL(executablePath: executablePath, bundleURL: bundleURL) else {
             stderr("Run this check from the executable inside Fantasma.app.")
@@ -549,6 +556,12 @@ enum FantasmaCLI {
             let errText = String(decoding: errData, as: UTF8.self)
             let trimmed = errText.hasSuffix("\n") ? String(errText.dropLast()) : errText
             stderr(trimmed)
+        }
+        // For a signalled child `terminationStatus` is the signal number, which
+        // would read as an ordinary exit status (SIGINT = 2 = usage error).
+        if process.terminationReason == .uncaughtSignal {
+            stderr("Bundle verification was terminated by signal \(process.terminationStatus).")
+            return 1
         }
         return process.terminationStatus
     }

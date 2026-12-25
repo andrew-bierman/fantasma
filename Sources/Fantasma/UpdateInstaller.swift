@@ -10,8 +10,16 @@ enum UpdateInstaller {
         init(_ message: String) { errorDescription = message }
     }
 
+    /// `willLaunch` runs after the swap, immediately before the new instance starts, so the
+    /// caller can release its IPC socket and hotkey. `launchFailed` runs once if the launch
+    /// fails, after the rollback attempt, so the caller can take them back.
     @MainActor
-    static func install(_ release: UpdateRelease, replacing app: URL) async throws {
+    static func install(
+        _ release: UpdateRelease,
+        replacing app: URL,
+        willLaunch: @escaping @MainActor () -> Void = {},
+        launchFailed: @escaping @MainActor () -> Void = {}
+    ) async throws {
         try await performInstall(
             release,
             replacing: app,
@@ -28,7 +36,9 @@ enum UpdateInstaller {
                 guard launched.processIdentifier != getpid(), !launched.isTerminated else {
                     throw Failure("Fantasma couldn’t start a new instance.")
                 }
-            }
+            },
+            willLaunch: willLaunch,
+            launchFailed: launchFailed
         )
     }
 
@@ -38,7 +48,9 @@ enum UpdateInstaller {
         replacing app: URL,
         stage: @MainActor (UpdateRelease, URL) async throws -> URL,
         swap: (URL, URL) throws -> Void,
-        launch: @MainActor (URL) async throws -> Void
+        launch: @MainActor (URL) async throws -> Void,
+        willLaunch: @MainActor () -> Void = {},
+        launchFailed: @MainActor () -> Void = {}
     ) async throws {
         try validateAppBundle(app)
         let staged = try await stage(release, app)
@@ -51,6 +63,7 @@ enum UpdateInstaller {
         try validateAppBundle(app)
         try validateAppBundle(staged)
         try swap(app, staged)
+        willLaunch()
         do {
             try await launch(app)
         } catch {
@@ -58,6 +71,9 @@ enum UpdateInstaller {
                 try swap(app, staged)
             } catch {
                 retainBackup = true
+            }
+            launchFailed()
+            if retainBackup {
                 throw Failure("The previous app is backed up at \(staged.path). Fantasma couldn’t restore it automatically.")
             }
             throw Failure("The updated app couldn’t open. Your previous version is still installed.")
@@ -67,9 +83,12 @@ enum UpdateInstaller {
     private static func stage(_ release: UpdateRelease, beside app: URL) async throws -> URL {
         try validateArchiveURL(release.archiveURL, version: release.version)
         let parent = app.deletingLastPathComponent()
-        let folder = parent.appendingPathComponent(".fantasma-update-\(UUID().uuidString)", isDirectory: true)
+        sweepAbandonedStaging(in: parent)
+        let folder = parent.appendingPathComponent("\(stagingPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])
+        let marker = markStaging(folder)
+        defer { if let marker { Darwin.close(marker) } }
         do {
             let configuration = URLSessionConfiguration.ephemeral
             configuration.timeoutIntervalForRequest = 60
@@ -103,10 +122,62 @@ enum UpdateInstaller {
                     failure: "macOS couldn’t verify the download for distribution.")
             try run(candidate.appendingPathComponent("Contents/MacOS/Fantasma").path, ["+verify-bundle"],
                     failure: "The downloaded app couldn’t load its terminal resources.")
+            try unmarkStaging(folder)
             return candidate
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
+        }
+    }
+
+    private static let stagingPrefix = ".fantasma-update-"
+    private static let stagingMarkerName = ".staging"
+
+    /// Marks `folder` as holding only a download in progress. The returned descriptor owns an
+    /// exclusive lock on the marker, which the kernel drops if this process dies. Returns nil
+    /// if the marker can't be created or locked; the folder is then never swept.
+    static func markStaging(_ folder: URL) -> Int32? {
+        // Lock under another name first so a sweep never sees an unlocked marker.
+        let pending = folder.appendingPathComponent("\(stagingMarkerName)-pending").path
+        let descriptor = Darwin.open(
+            pending,
+            O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK,
+            0o600
+        )
+        guard descriptor >= 0 else { return nil }
+        guard rename(pending, folder.appendingPathComponent(stagingMarkerName).path) == 0 else {
+            Darwin.close(descriptor)
+            return nil
+        }
+        return descriptor
+    }
+
+    /// Must succeed before the swap: from then on the folder can hold the previous app, which
+    /// a sweep must never delete.
+    static func unmarkStaging(_ folder: URL) throws {
+        guard unlink(folder.appendingPathComponent(stagingMarkerName).path) == 0 || errno == ENOENT else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Deletes staging folders whose installer died before the swap. Folders without a marker
+    /// (possible backups) and folders whose marker is locked (live installs) are left alone.
+    static func sweepAbandonedStaging(in parent: URL) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: parent.path)) ?? []
+        for name in names where name.hasPrefix(stagingPrefix) {
+            guard UUID(uuidString: String(name.dropFirst(stagingPrefix.count))) != nil else { continue }
+            let folder = parent.appendingPathComponent(name, isDirectory: true)
+            guard (try? validateBundleDirectory(folder)) != nil else { continue }
+            let descriptor = Darwin.open(
+                folder.appendingPathComponent(stagingMarkerName).path,
+                O_RDWR | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK
+            )
+            guard descriptor >= 0 else { continue }
+            defer { Darwin.close(descriptor) }
+            // The installer may have unlinked the marker between our open and lock.
+            var info = Darwin.stat()
+            guard Darwin.fstat(descriptor, &info) == 0, info.st_nlink > 0 else { continue }
+            try? FileManager.default.removeItem(at: folder)
         }
     }
 
@@ -242,6 +313,8 @@ enum UpdateInstaller {
         let macOSMetadataPrefix = "__MACOSX/\(expectedPrefix)"
         var totalUncompressed: UInt64 = 0
         var cursor = 0
+        var entries: [ArchiveEntry] = []
+        var seenPaths = Set<String>()
 
         for _ in 0..<Int(totalEntries) {
             guard cursor + 46 <= cdData.count else {
@@ -253,6 +326,8 @@ enum UpdateInstaller {
 
             let versionMadeBy = readUInt16LE(cdData, at: cursor + 4)
             let generalPurposeFlag = readUInt16LE(cdData, at: cursor + 8)
+            let method = readUInt16LE(cdData, at: cursor + 10)
+            let crc = readUInt32LE(cdData, at: cursor + 16)
             let compressedSize = readUInt32LE(cdData, at: cursor + 20)
             let uncompressedSize = readUInt32LE(cdData, at: cursor + 24)
             let fileNameLength = Int(readUInt16LE(cdData, at: cursor + 28))
@@ -288,22 +363,7 @@ enum UpdateInstaller {
                 throw Failure("The update archive entry metadata is truncated.")
             }
 
-            var extraCursor = extraStart
-            while extraCursor < extraEnd {
-                guard extraCursor + 4 <= extraEnd else {
-                    throw Failure("The update archive entry extra field is truncated.")
-                }
-                let headerID = readUInt16LE(cdData, at: extraCursor)
-                let dataSize = Int(readUInt16LE(cdData, at: extraCursor + 2))
-                let nextExtra = extraCursor + 4 + dataSize
-                guard nextExtra <= extraEnd else {
-                    throw Failure("The update archive entry extra field is malformed.")
-                }
-                if headerID == 0x0001 || headerID == 0x7075 || headerID == 0x756e {
-                    throw Failure("The update archive contains an unsupported extra field.")
-                }
-                extraCursor = nextExtra
-            }
+            try validateExtraFields(in: cdData, from: extraStart, to: extraEnd)
 
             let nameSlice = cdData[(cdData.startIndex + nameStart)..<(cdData.startIndex + nameEnd)]
             guard !nameSlice.isEmpty,
@@ -326,6 +386,12 @@ enum UpdateInstaller {
                 throw Failure("The update archive contains an unexpected path: \(name)")
             }
 
+            // The app volume is usually case-insensitive, so names differing only by case collide.
+            let path = components.filter { !$0.isEmpty && $0 != "." }.joined(separator: "/").lowercased()
+            guard seenPaths.insert(path).inserted else {
+                throw Failure("The update archive contains a duplicate path: \(name)")
+            }
+
             let hostOS = versionMadeBy >> 8
             if hostOS == 3 || hostOS == 19 {
                 let fileType = (externalAttrs >> 16) & 0o170000
@@ -340,11 +406,101 @@ enum UpdateInstaller {
             }
             totalUncompressed = nextTotal
 
+            entries.append(ArchiveEntry(
+                name: Data(nameSlice),
+                flags: generalPurposeFlag,
+                method: method,
+                crc: crc,
+                compressedSize: compressedSize,
+                uncompressedSize: uncompressedSize,
+                localHeaderOffset: UInt64(localHeaderOffset)
+            ))
             cursor = entryEnd
         }
 
         guard cursor == cdData.count else {
             throw Failure("The update archive directory has unexpected trailing data.")
+        }
+        try validateLocalEntries(entries, in: handle, centralDirectoryOffset: cdOffset)
+    }
+
+    private struct ArchiveEntry {
+        let name: Data
+        let flags: UInt16
+        let method: UInt16
+        let crc: UInt32
+        let compressedSize: UInt32
+        let uncompressedSize: UInt32
+        let localHeaderOffset: UInt64
+    }
+
+    /// `ditto` extracts by local header, including entries the central directory doesn't list,
+    /// so local entries must match the directory and account for every byte before it.
+    private static func validateLocalEntries(
+        _ entries: [ArchiveEntry],
+        in handle: FileHandle,
+        centralDirectoryOffset: UInt64
+    ) throws {
+        let mismatch = Failure("The update archive contents don’t match its directory.")
+        let sorted = entries.sorted { $0.localHeaderOffset < $1.localHeaderOffset }
+        guard sorted.first?.localHeaderOffset == 0 else { throw mismatch }
+
+        for (index, entry) in sorted.enumerated() {
+            let next = index + 1 < sorted.count ? sorted[index + 1].localHeaderOffset : centralDirectoryOffset
+            let headerEnd = entry.localHeaderOffset + 30
+            guard headerEnd <= next else { throw mismatch }
+            let header = try readExact(from: handle, offset: entry.localHeaderOffset, count: 30)
+            let nameLength = Int(readUInt16LE(header, at: 26))
+            let extraLength = Int(readUInt16LE(header, at: 28))
+            // Every term is at most 32 bits wide, so these UInt64 sums can't overflow.
+            let dataStart = headerEnd + UInt64(nameLength) + UInt64(extraLength)
+            let dataEnd = dataStart + UInt64(entry.compressedSize)
+            guard readUInt32LE(header, at: 0) == 0x0403_4b50,
+                  readUInt16LE(header, at: 6) == entry.flags,
+                  readUInt16LE(header, at: 8) == entry.method,
+                  nameLength == entry.name.count,
+                  dataEnd <= next else { throw mismatch }
+
+            let metadata = try readExact(from: handle, offset: headerEnd, count: nameLength + extraLength)
+            guard metadata.prefix(nameLength) == entry.name else { throw mismatch }
+            try validateExtraFields(in: metadata, from: nameLength, to: metadata.count)
+
+            let localCompressed = readUInt32LE(header, at: 18)
+            let localUncompressed = readUInt32LE(header, at: 22)
+            let sizesMatch = localCompressed == entry.compressedSize && localUncompressed == entry.uncompressedSize
+            guard entry.flags & 0x0008 != 0 else {
+                guard sizesMatch, dataEnd == next else { throw mismatch }
+                continue
+            }
+
+            // Bit 3: a data descriptor, with or without its signature, follows the data.
+            let descriptorLength = next - dataEnd
+            guard sizesMatch || (localCompressed == 0 && localUncompressed == 0),
+                  descriptorLength == 12 || descriptorLength == 16 else { throw mismatch }
+            let descriptor = try readExact(from: handle, offset: dataEnd, count: Int(descriptorLength))
+            let fields = descriptor.count - 12
+            guard fields == 0 || readUInt32LE(descriptor, at: 0) == 0x0807_4b50,
+                  readUInt32LE(descriptor, at: fields) == entry.crc,
+                  readUInt32LE(descriptor, at: fields + 4) == entry.compressedSize,
+                  readUInt32LE(descriptor, at: fields + 8) == entry.uncompressedSize else { throw mismatch }
+        }
+    }
+
+    private static func validateExtraFields(in data: Data, from start: Int, to end: Int) throws {
+        var cursor = start
+        while cursor < end {
+            guard cursor + 4 <= end else {
+                throw Failure("The update archive entry extra field is truncated.")
+            }
+            let headerID = readUInt16LE(data, at: cursor)
+            let next = cursor + 4 + Int(readUInt16LE(data, at: cursor + 2))
+            guard next <= end else {
+                throw Failure("The update archive entry extra field is malformed.")
+            }
+            if headerID == 0x0001 || headerID == 0x7075 || headerID == 0x756e {
+                throw Failure("The update archive contains an unsupported extra field.")
+            }
+            cursor = next
         }
     }
 

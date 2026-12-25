@@ -73,6 +73,20 @@ def write_sha256(path: Path, archive: Path, listed_name: str, *, uppercase: bool
     path.write_text(f"{digest}  {listed_name}\n", encoding="utf-8")
 
 
+# Renames, then signals the installer when the source matches TEST_SIGNAL_MV.
+MV_STUB = """
+"$TEST_REAL_MV" "$@"
+case "$1" in
+    ${TEST_SIGNAL_MV:-none}) kill -TERM "$PPID" ;;
+esac
+"""
+
+PGREP_STUB = """
+[ "${TEST_APP_RUNNING:-}" = 1 ] || exit 1
+echo 4242
+"""
+
+
 def test_release_install(installer: Path) -> None:
     # Avoid the system temporary directory even when run outside CI.
     scratch = Path(os.environ.get("TMPDIR") or Path.home() / ".cache" / "fantasma")
@@ -184,8 +198,15 @@ def test_release_install(installer: Path) -> None:
             "uname": 'if [ "$#" -eq 0 ]; then echo Darwin; else echo arm64; fi',
             "python3": """
 if [ "${TEST_FAIL_CLI:-}" = 1 ] && [ "${1:-}" = -c ]; then exit 1; fi
+if [ "${TEST_SIGNAL_CLI:-}" = 1 ] && [ "${1:-}" = -c ]; then
+    "$TEST_REAL_PYTHON" "$@"
+    kill -TERM "$PPID"
+    exit 0
+fi
 exec "$TEST_REAL_PYTHON" "$@"
 """,
+            "mv": MV_STUB,
+            "pgrep": PGREP_STUB,
             "curl": """
 out=""
 url=""
@@ -298,6 +319,7 @@ exec "$TEST_REAL_CP" "$@"
             "TEST_LAUNCH": str(launch),
             "TEST_XATTR": str(xattr),
             "TEST_REAL_CP": shutil.which("cp"),
+            "TEST_REAL_MV": shutil.which("mv"),
             "TEST_REAL_PYTHON": sys.executable,
         }
         for label, overrides, message in (
@@ -329,6 +351,20 @@ exec "$TEST_REAL_CP" "$@"
             assert f"fantasma install failed: {message}" in failed.stderr, (
                 f"{label}: expected {message!r} in stderr:\n{failed.stderr}"
             )
+            assert not list(installed.parent.glob(".fantasma-install.*"))
+            assert not list(cli.parent.glob(".fantasma-install.*"))
+
+        # A signal right after either app rename, and again during the rollback,
+        # must leave the old app in place and nothing nested inside it.
+        for pattern in ("*/.fantasma-install.*/Fantasma.app", "*"):
+            interrupted = subprocess.run(
+                command, env={**env, "TEST_SIGNAL_MV": pattern}, capture_output=True, text=True
+            )
+            assert interrupted.returncode != 0, f"Installer ignored a signal ({pattern})"
+            assert installed.is_dir() and snapshot(installed) == previous, (
+                f"Old app was not restored after a signal ({pattern}): {interrupted.stderr}"
+            )
+            assert os.readlink(cli) == "previous-cli"
             assert not list(installed.parent.glob(".fantasma-install.*"))
             assert not list(cli.parent.glob(".fantasma-install.*"))
 
@@ -415,6 +451,95 @@ exec "$TEST_REAL_CP" "$@"
         assert secret_token not in curl_argv_log.read_text(encoding="utf-8"), (
             "GITHUB_TOKEN leaked into curl argv"
         )
+
+        # `open` on a running copy only toggles its float, so the installer must
+        # say that the old version is still running instead of launching.
+        launch.unlink(missing_ok=True)
+        still_running = subprocess.run(
+            command, env={**env, "TEST_APP_RUNNING": "1"}, capture_output=True, text=True, check=True
+        )
+        assert not launch.exists(), "Installer opened the app while an old copy was running"
+        assert "still running the previous version" in still_running.stderr
+        assert snapshot(installed) == expected
+
+        # A signal right after the CLI link is replaced keeps the new install:
+        # rolling back only the app could leave that link dangling.
+        shutil.rmtree(installed)
+        cli.unlink()
+        interrupted = subprocess.run(
+            command, env={**env, "TEST_SIGNAL_CLI": "1"}, capture_output=True, text=True
+        )
+        assert interrupted.returncode != 0
+        assert os.readlink(cli) == str(installed / "Contents/MacOS/Fantasma")
+        assert installed.is_dir() and snapshot(installed) == expected, (
+            "Signal after the CLI link was published left it dangling"
+        )
+        assert not list(installed.parent.glob(".fantasma-install.*"))
+
+
+def test_source_install(source_installer: Path) -> None:
+    """scripts/install.sh shares the swap and rollback logic with install.sh."""
+    scratch = Path(os.environ.get("TMPDIR") or Path.home() / ".cache" / "fantasma")
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="source-install-", dir=scratch) as directory:
+        root = Path(directory).resolve()
+        checkout = root / "checkout"
+        (checkout / "scripts").mkdir(parents=True)
+        script = checkout / "scripts/install.sh"
+        shutil.copy(source_installer, script)
+        build = checkout / "scripts/build-app.sh"
+        build.write_text("#!/bin/sh\n", encoding="utf-8")
+        build.chmod(0o755)
+        built_app = checkout / "Fantasma.app"
+        (built_app / "Contents").mkdir(parents=True)
+        (built_app / "Contents/new").touch()
+
+        launch = root / "launch"
+        stubs = root / "bin"
+        stubs.mkdir()
+        for name, body in {
+            "mv": MV_STUB,
+            "pgrep": PGREP_STUB,
+            "xattr": "exit 0",
+            "open": 'printf "%s\\n" "$@" > "$TEST_LAUNCH"',
+        }.items():
+            stub = stubs / name
+            stub.write_text("#!/bin/sh\nset -eu\n" + body + "\n", encoding="utf-8")
+            stub.chmod(0o755)
+
+        home = root / "home"
+        installed = home / "Applications/Fantasma.app"
+        installed.mkdir(parents=True)
+        (installed / "old-install").touch()
+        previous = snapshot(installed)
+        env = {
+            **{k: v for k, v in os.environ.items() if k != "FANTASMA_NO_LAUNCH"},
+            "HOME": str(home),
+            "DEST": str(installed.parent),
+            "PATH": f"{stubs}:{os.environ['PATH']}",
+            "TEST_REAL_MV": shutil.which("mv"),
+            "TEST_LAUNCH": str(launch),
+        }
+        command = ["bash", str(script)]
+        for pattern in ("*/.fantasma-install.*/Fantasma.app", "*"):
+            interrupted = subprocess.run(
+                command, env={**env, "TEST_SIGNAL_MV": pattern}, capture_output=True, text=True
+            )
+            assert interrupted.returncode != 0, f"Installer ignored a signal ({pattern})"
+            assert installed.is_dir() and snapshot(installed) == previous, (
+                f"Old app was not restored after a signal ({pattern}): {interrupted.stderr}"
+            )
+            assert not list(installed.parent.glob(".fantasma-install.*"))
+
+        still_running = subprocess.run(
+            command, env={**env, "TEST_APP_RUNNING": "1"}, capture_output=True, text=True, check=True
+        )
+        assert "still running the previous version" in still_running.stderr
+        assert not launch.exists()
+        assert snapshot(installed) == snapshot(built_app)
+
+        subprocess.run(command, env=env, capture_output=True, check=True)
+        assert launch.read_text(encoding="utf-8").splitlines() == [str(installed)]
 
 
 def extract_bash_functions(script_path: Path, names: tuple[str, ...]) -> str:
@@ -529,6 +654,78 @@ restore_file "$STATE_PATH" "state.toml"
         )
 
 
+def test_e2e_cleanup_restores_user_config(repo_root: Path) -> None:
+    funcs = extract_bash_functions(
+        repo_root / "scripts" / "e2e.sh",
+        ("cleanup_temp_dirs", "backup_file", "restore_file", "cleanup"),
+    )
+    scratch = Path(os.environ.get("TMPDIR") or Path.home() / ".cache" / "fantasma")
+    scratch.mkdir(parents=True, exist_ok=True)
+
+    def run(root: Path, body: str) -> subprocess.CompletedProcess:
+        # pkill must never reach a real Fantasma; the sleep stub delivers a
+        # second signal while cleanup is waiting for the app to exit.
+        stubs = root / "bin"
+        stubs.mkdir()
+        for name, stub_body in {"pkill": "exit 0", "sleep": 'kill -TERM "$PPID"'}.items():
+            stub = stubs / name
+            stub.write_text(f"#!/bin/sh\n{stub_body}\n", encoding="utf-8")
+            stub.chmod(0o755)
+        script = f"""
+set -euo pipefail
+BACKUP_DIR={json.dumps(str(root / "backup"))}
+E2E_WORK_DIR={json.dumps(str(root / "work"))}
+CONFIG_PATH={json.dumps(str(root / "config/fantasma.conf"))}
+STATE_PATH={json.dumps(str(root / "state/state.toml"))}
+TEMP_DIRS=()
+{funcs}
+mkdir -p "$BACKUP_DIR" "$E2E_WORK_DIR"
+trap cleanup EXIT
+backup_file "$CONFIG_PATH" "fantasma.conf"
+backup_file "$STATE_PATH" "state.toml"
+echo mutated > "$CONFIG_PATH"
+echo mutated > "$STATE_PATH"
+{body}
+"""
+        # A file, as in real use: bash 3.2 skips the EXIT trap when the last
+        # command of a `bash -c` string kills its own shell.
+        script_file = root / "script.sh"
+        script_file.write_text(script, encoding="utf-8")
+        return subprocess.run(
+            ["bash", str(script_file)],
+            env={**os.environ, "PATH": f"{stubs}:{os.environ['PATH']}"},
+            capture_output=True,
+            text=True,
+        )
+
+    def make_user_files(root: Path) -> tuple[Path, Path]:
+        config, state = root / "config/fantasma.conf", root / "state/state.toml"
+        for path in (config, state):
+            path.parent.mkdir()
+            path.write_text("original\n", encoding="utf-8")
+        return config, state
+
+    # Interrupted once, then again during cleanup: both files come back.
+    with tempfile.TemporaryDirectory(prefix="e2e-signal-", dir=scratch) as directory:
+        root = Path(directory).resolve()
+        config, state = make_user_files(root)
+        proc = run(root, 'kill -TERM "$$"')
+        assert proc.returncode != 0
+        assert config.read_text(encoding="utf-8") == "original\n", "Second signal lost the user's config"
+        assert state.read_text(encoding="utf-8") == "original\n", "Second signal lost the user's state"
+        assert not (root / "backup").exists()
+
+    # One file cannot be restored: restore the other, keep the backup, say where.
+    with tempfile.TemporaryDirectory(prefix="e2e-restore-", dir=scratch) as directory:
+        root = Path(directory).resolve()
+        config, state = make_user_files(root)
+        proc = run(root, 'rm -rf "${CONFIG_PATH%/*}"; echo blocker > "${CONFIG_PATH%/*}"')
+        assert proc.returncode != 0, "Failed restore was reported as success"
+        assert state.read_text(encoding="utf-8") == "original\n", "Failed config restore skipped state"
+        assert (root / "backup/fantasma.conf.file").read_text(encoding="utf-8") == "original\n"
+        assert str(root / "backup") in proc.stderr, f"Backup path not reported: {proc.stderr}"
+
+
 def test_extras(repo_root: Path) -> None:
     fantasmasay = repo_root / "extras" / "fantasmasay"
     ghost_cow = repo_root / "extras" / "ghost.cow"
@@ -572,6 +769,8 @@ if __name__ == "__main__":
     repo_root = Path(__file__).parents[2].resolve()
     installer = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else repo_root / "install.sh"
     test_release_install(installer)
+    test_source_install(repo_root / "scripts" / "install.sh")
     test_e2e_backup_restore_symlink_safety(repo_root)
+    test_e2e_cleanup_restores_user_config(repo_root)
     test_extras(repo_root)
     print("test-release-install OK")

@@ -512,6 +512,20 @@ final class OverlayGeometryTests: XCTestCase {
         XCTAssertEqual(fitted, tiny)
     }
 
+    func testExtremeIntegerOverridesStayOnScreenWithoutTrapping() {
+        let visible = NSRect(x: -1920, y: 25, width: 1920, height: 1055)
+        let current = NSRect(x: -1500, y: 300, width: 560, height: 360)
+        for extreme in [Int.max, Int.min] {
+            let state = FloatFrameState(x: extreme, y: extreme, width: extreme, height: extreme)
+            let oneShot = OverlayGeometry.oneShotFrame(current: current, override: state, visibleFrame: visible)
+            XCTAssertTrue(visible.contains(oneShot), "one-shot \(extreme): \(oneShot)")
+
+            let merged = FloatFrameState.merged(into: FantasmaConfig(), state: state, visibleFrame: visible)
+            let placed = OverlayGeometry.frame(for: visible, config: merged)
+            XCTAssertTrue(visible.contains(placed), "state \(extreme): \(placed)")
+        }
+    }
+
     @MainActor
     func testEdgeResizeTracksScreenDeltaAndPostsDidEndLiveResizeNotification() throws {
         let delta = EdgeResizeControllerView.dragDelta(
