@@ -1,8 +1,9 @@
 import AppKit
 import SwiftUI
 
+/// `onSave` applies the saved file and returns what went wrong, or nil.
 @MainActor
-func makeSettingsWindow(onSave: @escaping () -> Void) -> NSWindow {
+func makeSettingsWindow(onSave: @escaping () -> String?) -> NSWindow {
     let loaded = FantasmaConfigLoader.loadWithStatus()
     let window = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 470, height: 480),
@@ -21,17 +22,21 @@ func makeSettingsWindow(onSave: @escaping () -> Void) -> NSWindow {
 }
 
 private struct SettingsForm: View {
-    private let initial: SettingsValues
     private let readable: Bool
-    private let onSave: () -> Void
+    private let onSave: () -> String?
+    /// What the config file holds; edits are saved relative to it.
+    @State private var saved: SettingsValues
+    /// The file was written but not fully applied, so Save can retry.
+    @State private var needsReload = false
     @State private var values: SettingsValues
     @State private var error: String?
 
-    init(config: FantasmaConfig, readable: Bool, onSave: @escaping () -> Void) {
-        initial = SettingsValues(config)
+    init(config: FantasmaConfig, readable: Bool, onSave: @escaping () -> String?) {
+        let initial = SettingsValues(config)
         self.readable = readable
         self.onSave = onSave
         // A new form is created on each reopen so it reads the current config.
+        _saved = State(initialValue: initial)
         _values = State(initialValue: initial)
         _error = State(initialValue: readable ? nil : "The config file could not be read.")
     }
@@ -71,7 +76,7 @@ private struct SettingsForm: View {
                     Spacer()
                     Button("Save", action: save)
                         .keyboardShortcut(.defaultAction)
-                        .disabled(!readable || values == initial)
+                        .disabled(!readable || (values == saved && !needsReload))
                         .accessibilityIdentifier("settings-save")
                 }
             }
@@ -93,9 +98,10 @@ private struct SettingsForm: View {
     private func save() {
         guard readable else { return }
         do {
-            try FantasmaConfigLoader.saveSettings(values.changes(from: initial))
-            error = nil
-            onSave()
+            try FantasmaConfigLoader.saveSettings(values.changes(from: saved))
+            saved = values
+            error = onSave()
+            needsReload = error != nil
         } catch {
             self.error = error.localizedDescription
         }

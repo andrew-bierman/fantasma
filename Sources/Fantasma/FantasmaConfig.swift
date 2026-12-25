@@ -389,7 +389,6 @@ enum FantasmaConfigLoader {
         // Map recognized Ghostty keys onto Fantasma's names; unrecognized
         // directives are dropped.
         let directKeyMap: [(ghostty: String, fantasma: String)] = [
-            ("font_size", "font_size"),
             ("copy_on_select", "copy_on_select"),
             ("font_family", "font_family"),
         ]
@@ -397,6 +396,9 @@ enum FantasmaConfigLoader {
             if let value = ghosttyValues[ghosttyKey] {
                 values[fantasmaKey] = value
             }
+        }
+        if let fontSize = parseGhosttyFontSize(ghosttyValues["font_size"]) {
+            values["font_size"] = String(fontSize)
         }
         if let rawTheme = ghosttyValues["theme"] {
             let parsedTheme = parseGhosttyTheme(rawTheme)
@@ -463,6 +465,15 @@ enum FantasmaConfigLoader {
         }
         let trimmed = raw.trimmingCharacters(in: .whitespaces)
         return (trimmed.isEmpty ? nil : trimmed, nil, nil)
+    }
+
+    /// Ghostty accepts fractional point sizes (`font-size = 13.5`); Fantasma
+    /// sizes are whole points, so round to the nearest one.
+    private static func parseGhosttyFontSize(_ raw: String?) -> Int? {
+        guard let raw else { return nil }
+        if let whole = Int(raw) { return whole }
+        guard let size = Double(raw) else { return nil }
+        return Int(exactly: size.rounded())
     }
 
     private static func parseGhosttyPadding(_ raw: String?) -> Int? {
@@ -619,6 +630,12 @@ enum FantasmaConfigLoader {
                 if key == "hotkey" {
                     lastHotkeyInvalid = false
                 }
+            }
+            // Ghostty's repeated `font-family` lines list the primary font first
+            // and fallbacks after it; an empty value (handled above) resets.
+            if !validateFantasmaKeys, key == "font_family",
+               let primary = values[key], !primary.isEmpty {
+                continue
             }
             values[key] = value
         }

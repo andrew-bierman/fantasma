@@ -600,6 +600,51 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(result.config.themeDark)
     }
 
+    func testGhosttyRepeatedFontFamilyImportsPrimaryNotFallback() {
+        let fallbacks = writeTemp("""
+        font-family = JetBrains Mono
+        font-family = Noto Sans CJK JP
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: fallbacks).fontFamily,
+            "JetBrains Mono"
+        )
+
+        // An empty value resets Ghostty's list, so the next one is primary.
+        let reset = writeTemp("""
+        font-family = JetBrains Mono
+        font-family = ""
+        font-family = Menlo
+        font-family = Noto Sans CJK JP
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: reset).fontFamily,
+            "Menlo"
+        )
+
+        // fantasma.conf keeps last-assignment-wins.
+        let fantasma = writeTemp("""
+        font_family = Menlo
+        font_family = Monaco
+        """)
+        XCTAssertEqual(
+            FantasmaConfigLoader.load(path: fantasma, ghosttyPath: fallbacks).fontFamily,
+            "Monaco"
+        )
+    }
+
+    func testGhosttyFractionalFontSizeRoundsInsteadOfBeingDropped() {
+        let cases = [("16.5", 17), ("15.2", 15), ("18", 18), ("nan", 13), ("inf", 13), ("1e300", 13), ("-4.5", 13)]
+        for (raw, expected) in cases {
+            let ghostty = writeTemp("font-size = \(raw)\n")
+            XCTAssertEqual(
+                FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: ghostty).fontSize,
+                expected,
+                "font-size = \(raw)"
+            )
+        }
+    }
+
     func testGhosttyCommandStripsDirectAndShellPrefixes() {
         let direct = writeTemp("command = direct:/usr/bin/env fish\n")
         XCTAssertEqual(

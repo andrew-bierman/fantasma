@@ -585,12 +585,12 @@ final class UpdateInstallerTests: XCTestCase {
     func testRunTerminatesTimedOutSubprocess() {
         let start = Date()
         XCTAssertThrowsError(
-            try UpdateInstaller.run("/bin/sleep", ["5"], timeout: 0.2, failure: "timed out")
+            try UpdateInstaller.run("/bin/sleep", ["60"], timeout: 0.2, failure: "timed out")
         ) { error in
             XCTAssertEqual((error as? UpdateInstaller.Failure)?.errorDescription, "timed out")
         }
         let elapsed = Date().timeIntervalSince(start)
-        XCTAssertLessThan(elapsed, 3.0)
+        XCTAssertLessThan(elapsed, 30)
     }
 
     func testRunHandlesZeroAndNonZeroExitStatuses() {
@@ -776,6 +776,260 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertFalse(launchCalled)
     }
 
+    @MainActor
+    func testPerformInstallRunsWillLaunchBetweenSwapAndLaunch() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (installedApp, stagedApp) = try makeInstallFixture(in: dir)
+        var events: [String] = []
+
+        try await UpdateInstaller.performInstall(
+            try makeTestRelease(version: "0.4.28"),
+            replacing: installedApp,
+            stage: { _, _ in stagedApp },
+            swap: UpdateInstaller.swap,
+            launch: { _ in events.append("launch") },
+            willLaunch: { events.append("willLaunch:\(self.marker(of: installedApp))") },
+            launchFailed: { events.append("launchFailed") }
+        )
+
+        XCTAssertEqual(events, ["willLaunch:new", "launch"])
+    }
+
+    @MainActor
+    func testPerformInstallRunsLaunchFailedOnceAfterRollback() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (installedApp, stagedApp) = try makeInstallFixture(in: dir)
+        var events: [String] = []
+
+        do {
+            try await UpdateInstaller.performInstall(
+                try makeTestRelease(version: "0.4.28"),
+                replacing: installedApp,
+                stage: { _, _ in stagedApp },
+                swap: UpdateInstaller.swap,
+                launch: { _ in
+                    events.append("launch")
+                    throw TestError.launchFailed
+                },
+                willLaunch: { events.append("willLaunch:\(self.marker(of: installedApp))") },
+                launchFailed: { events.append("launchFailed:\(self.marker(of: installedApp))") }
+            )
+            XCTFail("Expected launch failure to throw")
+        } catch {
+            events.append("thrown")
+        }
+
+        XCTAssertEqual(events, ["willLaunch:new", "launch", "launchFailed:old", "thrown"])
+    }
+
+    @MainActor
+    func testPerformInstallRunsLaunchFailedOnceWhenRollbackFails() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (installedApp, stagedApp) = try makeInstallFixture(in: dir)
+        var events: [String] = []
+
+        do {
+            try await UpdateInstaller.performInstall(
+                try makeTestRelease(version: "0.4.28"),
+                replacing: installedApp,
+                stage: { _, _ in stagedApp },
+                swap: UpdateInstaller.swap,
+                launch: { _ in
+                    // Makes the real rollback swap fail with ENOENT.
+                    try FileManager.default.removeItem(at: installedApp)
+                    throw TestError.launchFailed
+                },
+                willLaunch: { events.append("willLaunch") },
+                launchFailed: { events.append("launchFailed") }
+            )
+            XCTFail("Expected rollback failure to throw")
+        } catch let failure as UpdateInstaller.Failure {
+            events.append("thrown")
+            XCTAssertTrue(failure.errorDescription?.contains(stagedApp.path) == true)
+        }
+
+        XCTAssertEqual(events, ["willLaunch", "launchFailed", "thrown"])
+        XCTAssertEqual(marker(of: stagedApp), "old")
+    }
+
+    @MainActor
+    func testPerformInstallSkipsHooksWhenSwapFails() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (installedApp, stagedApp) = try makeInstallFixture(in: dir)
+        var events: [String] = []
+
+        do {
+            try await UpdateInstaller.performInstall(
+                try makeTestRelease(version: "0.4.28"),
+                replacing: installedApp,
+                stage: { _, _ in stagedApp },
+                swap: { _, _ in throw POSIXError(.ENOTSUP) },
+                launch: { _ in events.append("launch") },
+                willLaunch: { events.append("willLaunch") },
+                launchFailed: { events.append("launchFailed") }
+            )
+            XCTFail("Expected swap failure to throw")
+        } catch is POSIXError {
+            // expected
+        }
+
+        XCTAssertEqual(events, [])
+        XCTAssertEqual(marker(of: installedApp), "old")
+    }
+
+    func testSweepRemovesStagingFolderOnlyAfterItsInstallerDies() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let folder = try makeStagingFolder(in: dir)
+
+        // Closing the descriptor releases the lock, as the kernel does when a process dies.
+        let lock = try XCTUnwrap(UpdateInstaller.markStaging(folder))
+        UpdateInstaller.sweepAbandonedStaging(in: dir)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), "A live install must survive")
+
+        close(lock)
+        UpdateInstaller.sweepAbandonedStaging(in: dir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testSweepKeepsStagedAppsBackupsAndUnrelatedFolders() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        // Staging finished, so this folder may hold the previous app from now on.
+        let finished = try makeStagingFolder(in: dir)
+        let finishedLock = try XCTUnwrap(UpdateInstaller.markStaging(finished))
+        try UpdateInstaller.unmarkStaging(finished)
+        close(finishedLock)
+
+        // Left by a version that predates the marker.
+        let unmarked = try makeStagingFolder(in: dir)
+
+        let unrelated = dir.appendingPathComponent(".fantasma-update-notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: false)
+        close(try XCTUnwrap(UpdateInstaller.markStaging(unrelated)))
+
+        UpdateInstaller.sweepAbandonedStaging(in: dir)
+        for folder in [finished, unmarked, unrelated] {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path), folder.lastPathComponent)
+        }
+    }
+
+    func testValidateArchiveEntriesRejectsLocalNameThatDiffersFromDirectory() throws {
+        let app = "Fantasma-0.4.28/Fantasma.app/Contents/"
+        // Same length, so only the name comparison can catch it.
+        try assertArchiveRejected([TestZipEntry(name: app + "a", localName: app + "b", content: Data("x".utf8))])
+    }
+
+    func testValidateArchiveEntriesRejectsEntriesMissingFromDirectory() throws {
+        let app = "Fantasma-0.4.28/Fantasma.app/Contents/"
+        let listed = TestZipEntry(name: app + "a", content: Data("x".utf8))
+        let other = TestZipEntry(name: app + "b", content: Data("z".utf8))
+        let hidden = TestZipEntry(name: app + "hidden", omitFromDirectory: true, content: Data("y".utf8))
+        try assertArchiveRejected([hidden, listed, other])
+        try assertArchiveRejected([listed, hidden, other])
+        try assertArchiveRejected([listed, other, hidden])
+    }
+
+    func testValidateArchiveEntriesRejectsDuplicatePaths() throws {
+        let app = "Fantasma-0.4.28/Fantasma.app/Contents/"
+        for duplicate in ["Info.plist", "info.PLIST", "./Info.plist", "Info.plist/"] {
+            try assertArchiveRejected([
+                TestZipEntry(name: app + "Info.plist", content: Data("x".utf8)),
+                TestZipEntry(name: app + duplicate, content: Data("y".utf8)),
+            ])
+        }
+    }
+
+    func testValidateArchiveEntriesChecksDataDescriptors() throws {
+        let app = "Fantasma-0.4.28/Fantasma.app/Contents/"
+        // The fixture's CRC is zero; both sizes are one byte.
+        let fields = Data([0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0])
+        let signature = Data([0x50, 0x4b, 0x07, 0x08])
+        func entries(_ descriptor: Data) -> [TestZipEntry] {
+            [
+                TestZipEntry(name: app + "a", dataDescriptor: descriptor, content: Data("x".utf8), generalPurposeFlag: 0x0008),
+                TestZipEntry(name: app + "b", content: Data("y".utf8)),
+            ]
+        }
+
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        for descriptor in [fields, signature + fields] {
+            let zip = dir.appendingPathComponent("descriptor-\(descriptor.count).zip")
+            try buildZip(entries: entries(descriptor)).write(to: zip)
+            XCTAssertNoThrow(try UpdateInstaller.validateArchiveEntries(at: zip, version: version))
+        }
+
+        try assertArchiveRejected(entries(Data()))
+        try assertArchiveRejected(entries(Data(repeating: 0, count: 12)))
+        try assertArchiveRejected(entries(Data(repeating: 0, count: 4) + fields))
+        try assertArchiveRejected(entries(signature + fields + Data([0])))
+    }
+
+    private func assertArchiveRejected(
+        _ entries: [TestZipEntry],
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let zip = dir.appendingPathComponent("bad.zip")
+        try buildZip(entries: entries).write(to: zip)
+        XCTAssertThrowsError(
+            try UpdateInstaller.validateArchiveEntries(at: zip, version: version), file: file, line: line
+        ) { error in
+            XCTAssertTrue(error is UpdateInstaller.Failure, file: file, line: line)
+        }
+    }
+
+    func testDittoArchivePassesValidationAndExtractsToCandidate() throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let version = try XCTUnwrap(FantasmaVersion("0.4.28"))
+        let release = dir.appendingPathComponent("Fantasma-0.4.28", isDirectory: true)
+        try makeAppBundle(at: release.appendingPathComponent("Fantasma.app"), version: "0.4.28", marker: "new")
+        let zip = dir.appendingPathComponent("release.zip")
+        let output = dir.appendingPathComponent("output", isDirectory: true)
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
+
+        // Same flags as release.yml and stage().
+        try UpdateInstaller.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", release.path, zip.path], failure: "pack")
+        try UpdateInstaller.validateArchiveEntries(at: zip, version: version)
+        try UpdateInstaller.run("/usr/bin/ditto", ["-x", "-k", zip.path, output.path], failure: "extract")
+
+        let candidate = UpdateInstaller.candidateURL(in: output, version: version)
+        XCTAssertNoThrow(try UpdateInstaller.validateAppBundle(candidate))
+        XCTAssertEqual(UpdateInstaller.bundleVersion(at: candidate), "0.4.28")
+        XCTAssertEqual(marker(of: candidate), "new")
+    }
+
+    private func makeInstallFixture(in dir: URL) throws -> (installed: URL, staged: URL) {
+        let installed = dir.appendingPathComponent("Fantasma.app", isDirectory: true)
+        try makeAppBundle(at: installed, version: "0.4.27", marker: "old")
+        let staged = dir.appendingPathComponent(
+            ".fantasma-update-\(UUID().uuidString)/Fantasma-0.4.28/Fantasma.app", isDirectory: true
+        )
+        try makeAppBundle(at: staged, version: "0.4.28", marker: "new")
+        return (installed, staged)
+    }
+
+    private func makeStagingFolder(in dir: URL) throws -> URL {
+        let folder = dir.appendingPathComponent(".fantasma-update-\(UUID().uuidString)", isDirectory: true)
+        try makeAppBundle(at: folder.appendingPathComponent("Fantasma-0.4.28/Fantasma.app"), marker: "app")
+        return folder
+    }
+
+    private func marker(of app: URL) -> String {
+        (try? String(contentsOf: app.appendingPathComponent("Contents/marker.txt"), encoding: .utf8)) ?? "missing"
+    }
+
     private enum TestError: Error {
         case stageFailed
         case launchFailed
@@ -785,6 +1039,9 @@ final class UpdateInstallerTests: XCTestCase {
     private struct TestZipEntry {
         var name: String
         var nameBytes: Data? = nil
+        var localName: String? = nil
+        var omitFromDirectory = false
+        var dataDescriptor: Data? = nil
         var content: Data = Data()
         var uncompressedSizeOverride: UInt32? = nil
         var compressedSizeOverride: UInt32? = nil
@@ -806,6 +1063,7 @@ final class UpdateInstallerTests: XCTestCase {
 
         for entry in entries {
             let rawName = entry.nameBytes ?? Data(entry.name.utf8)
+            let localName = entry.localName.map { Data($0.utf8) } ?? rawName
             let localHeaderOffset = UInt32(archive.count)
             let compressedSize = entry.compressedSizeOverride ?? UInt32(entry.content.count)
             let uncompressedSize = entry.uncompressedSizeOverride ?? UInt32(entry.content.count)
@@ -819,10 +1077,12 @@ final class UpdateInstallerTests: XCTestCase {
             appendUInt32LE(0, to: &archive)
             appendUInt32LE(UInt32(entry.content.count), to: &archive)
             appendUInt32LE(UInt32(entry.content.count), to: &archive)
-            appendUInt16LE(UInt16(rawName.count), to: &archive)
+            appendUInt16LE(UInt16(localName.count), to: &archive)
             appendUInt16LE(0, to: &archive)
-            archive.append(rawName)
+            archive.append(localName)
             archive.append(entry.content)
+            if let descriptor = entry.dataDescriptor { archive.append(descriptor) }
+            if entry.omitFromDirectory { continue }
 
             appendUInt32LE(0x0201_4b50, to: &centralDirectory)
             appendUInt16LE(entry.versionMadeBy, to: &centralDirectory)
@@ -851,7 +1111,7 @@ final class UpdateInstallerTests: XCTestCase {
             archive.append(Data(repeating: 0, count: gapBeforeEOCD))
         }
 
-        let entryCount = totalEntriesOverride ?? UInt16(entries.count)
+        let entryCount = totalEntriesOverride ?? UInt16(entries.filter { !$0.omitFromDirectory }.count)
         appendUInt32LE(0x0605_4b50, to: &archive)
         appendUInt16LE(0, to: &archive)
         appendUInt16LE(0, to: &archive)

@@ -22,7 +22,8 @@ enum HotkeyParseResult: Equatable {
 /// No I/O and no side effects, so it is directly unit-testable.
 enum HotkeyParser {
     /// "cmd+grave", "ctrl+shift+space", "alt+e" → binding. Tokens are
-    /// case-insensitive; modifiers are OR'd and at least one is required
+    /// case-insensitive and may have spaces around `+` ("cmd + grave");
+    /// modifiers are OR'd and at least one is required
     /// (a modifierless global key would swallow that keystroke in every
     /// app). Anything unrecognized yields `.invalid`.
     static func parse(_ raw: String) -> HotkeyParseResult {
@@ -32,7 +33,7 @@ enum HotkeyParser {
         var modifiers: UInt32 = 0
         var tokens = trimmed.lowercased()
             .split(separator: "+", omittingEmptySubsequences: false)
-            .map(String.init)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
         guard let keyToken = tokens.popLast(), !keyToken.isEmpty else {
             return .invalid(trimmed)
         }

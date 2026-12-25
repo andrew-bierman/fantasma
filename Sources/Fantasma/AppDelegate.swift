@@ -28,6 +28,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeyHandler: EventHandlerRef?
     private var appearanceObservation: NSKeyValueObservation?
     private var ipcServer: FantasmaIPCServer?
+    /// True while an updated instance is starting: the socket and hotkey
+    /// belong to it unless its launch fails.
+    private var handedOffToUpdate = false
+    /// Binding macOS refused at launch, kept so it can be retried once a
+    /// previous instance has exited.
+    private var refusedLaunchHotkey: String?
     /// OSC 7 reports from every live surface; new float shells and new
     /// normal windows spawn in the most recently active surface's cwd.
     private var cwdTracker = LastWorkingDirectory()
@@ -54,11 +60,98 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ) -> FantasmaConfig? {
         guard loaded.primaryReadable else { return nil }
         var next = loaded.config
-        if next.hotkey.isEmpty,
-           loaded.diagnostics.contains(where: { $0.key == "hotkey" && $0.kind == .invalidValue }) {
+        // `hasInvalidHotkey` tracks the last `hotkey` line, so an invalid line
+        // followed by an explicit `hotkey =` still clears the binding.
+        if next.hotkey.isEmpty, loaded.hasInvalidHotkey {
             next.hotkey = previous.hotkey
         }
         return next
+    }
+
+    /// What a reload must report to its caller for problems visible in the
+    /// loaded file. Nil when the file was read and its hotkey is usable.
+    nonisolated static func reloadFailure(for loaded: FantasmaConfigLoadResult) -> String? {
+        guard loaded.primaryReadable else {
+            return "The config file could not be read. The previous settings are still active."
+        }
+        guard loaded.hasInvalidHotkey else { return nil }
+        let detail = loaded.diagnostics
+            .last(where: { $0.key == "hotkey" && $0.kind == .invalidValue })?
+            .message ?? "Invalid value for 'hotkey'"
+        return "Settings were reloaded, but the hotkey was rejected. \(detail)"
+    }
+
+    /// Whether a reload changed something the float can only pick up from a
+    /// new surface. Themes are excluded because they apply in place, and
+    /// `command` is ignored while a launch override decides what runs.
+    nonisolated static func floatNeedsRebuild(
+        previous: FantasmaConfig,
+        current: FantasmaConfig,
+        hasCommandOverride: Bool
+    ) -> Bool {
+        current.fontSize != previous.fontSize
+            || current.padding != previous.padding
+            || current.fontFamily != previous.fontFamily
+            || current.copyOnSelect != previous.copyOnSelect
+            || current.linkUrl != previous.linkUrl
+            || (!hasCommandOverride && current.command != previous.command)
+    }
+
+    enum FloatShellExitAction: Equatable, Sendable {
+        case quit
+        case retireFloat
+    }
+
+    /// The float's shell exiting quits the app (R10), except while tiled
+    /// windows are open: quitting would kill their running shells.
+    nonisolated static func floatShellExitAction(hasNormalWindows: Bool) -> FloatShellExitAction {
+        hasNormalWindows ? .retireFloat : .quit
+    }
+
+    enum OccupiedSocketAction: Equatable, Sendable {
+        case forward(IPCRequest)
+        case launch
+    }
+
+    /// What a launch does when another instance already owns the IPC socket.
+    ///
+    /// A plain LaunchServices launch (parent is launchd, no options) keeps
+    /// launching: updaters up to 0.4.32 start the new version while the old
+    /// one still holds the socket and then quit, so forwarding and exiting
+    /// would leave nothing running.
+    nonisolated static func occupiedSocketAction(
+        command: String?,
+        pinned: Bool,
+        launchedByLaunchd: Bool
+    ) -> OccupiedSocketAction {
+        if launchedByLaunchd, command == nil, !pinned { return .launch }
+        if let command { return .forward(IPCRequest(action: .newWindow, command: command)) }
+        return .forward(IPCRequest(action: .toggleFloat))
+    }
+
+    /// Bounds how long a hung running instance can stall a second launch.
+    nonisolated static let forwardTimeoutSeconds = 5
+
+    /// Only an acknowledged request lets this process exit in favour of the
+    /// running instance.
+    nonisolated static func forwardSucceeded(_ result: Result<IPCResponse, FantasmaIPCError>) -> Bool {
+        guard case .success(let response) = result else { return false }
+        return response.ok
+    }
+
+    /// Reply for a request the main thread started but has not finished.
+    /// Actions that would be wrong to repeat count as accepted, so scripts do
+    /// not retry them; a reload is safe to repeat and its outcome is unknown.
+    nonisolated static func stillRunningResponse(for action: IPCAction) -> IPCResponse {
+        switch action {
+        case .newWindow, .toggleFloat, .openSettings:
+            return IPCResponse(ok: true)
+        case .reloadConfig:
+            return IPCResponse(
+                ok: false,
+                error: "Fantasma is still reloading its configuration. The result is not known yet."
+            )
+        }
     }
 
     enum CommandShortcutAction: Equatable, Sendable {
@@ -107,6 +200,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Accessory first: flipping the policy while active resigns active
         // immediately (KTD3).
         NSApp.setActivationPolicy(.accessory)
+
+        // Before any window, shell or hotkey exists: a second launch hands
+        // its request to the running instance and exits. Requests that arrive
+        // meanwhile wait on the main queue until launching finishes.
+        if startIPCServer() == .alreadyListening {
+            resolveOccupiedSocket()
+        }
 
         let visibleFrame = NSScreen.main?.visibleFrame
             ?? NSScreen.screens.first?.visibleFrame
@@ -230,8 +330,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             return nil
         }
-
-        startIPCServer()
 
         // System light/dark switch: retint theme pairs live, no restart
         // (deliverImmediately — napping accessory apps drop coalesced posts).
@@ -397,9 +495,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     object: previous
                 )
             }
-            let settings = makeSettingsWindow { [weak self] in
-                self?.reloadConfig()
-                self?.settingsWindow?.close()
+            let settings = makeSettingsWindow { [weak self] () -> String? in
+                guard let self else { return nil }
+                if let failure = self.reloadConfig() { return failure }
+                self.settingsWindow?.close()
+                return nil
             }
             NotificationCenter.default.addObserver(
                 self,
@@ -450,6 +550,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// Runs a modal alert from an async context; true when the first button
+    /// was chosen.
+    private static func confirm(_ alert: NSAlert) async -> Bool {
+        await runOutsideMainQueue { alert.runModal() == .alertFirstButtonReturn }
+    }
+
+    /// Runs `body` from the run loop instead of a main-queue job. A modal
+    /// loop nested in a main-actor task never drains the main queue, which
+    /// would stall terminals, summons and IPC until the alert is dismissed.
+    static func runOutsideMainQueue(_ body: @escaping @MainActor @Sendable () -> Bool) async -> Bool {
+        await withCheckedContinuation { continuation in
+            RunLoop.main.perform(inModes: [.common]) {
+                continuation.resume(returning: MainActor.assumeIsolated { body() })
+            }
+        }
+    }
+
     @objc private func checkForUpdates(_ sender: Any?) {
         guard !updateCheckInFlight else { return }
         guard let appBundleURL = Self.resolveRunningAppBundle() else {
@@ -481,10 +598,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     alert.addButton(withTitle: "Install and Relaunch")
                     alert.addButton(withTitle: "Later")
                     NSApp.activate(ignoringOtherApps: true)
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    guard await Self.confirm(alert) else { return }
                     installing = true
                     menuItem?.title = "Installing Update…"
-                    try await UpdateInstaller.install(release, replacing: appBundleURL)
+                    try await UpdateInstaller.install(
+                        release,
+                        replacing: appBundleURL,
+                        willLaunch: { [weak self] in self?.handOffToUpdate() },
+                        launchFailed: { [weak self] in self?.resumeAfterFailedUpdate() }
+                    )
                     NSApp.terminate(nil)
                     return
                 case .current:
@@ -497,19 +619,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 errorAlert.informativeText = error.localizedDescription
                 errorAlert.addButton(withTitle: "OK")
                 NSApp.activate(ignoringOtherApps: true)
-                errorAlert.runModal()
+                _ = await Self.confirm(errorAlert)
                 return
             }
             alert.addButton(withTitle: "OK")
             NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
+            _ = await Self.confirm(alert)
         }
+    }
+
+    /// Frees the socket and hotkey so the updated instance can claim them.
+    private func handOffToUpdate() {
+        handedOffToUpdate = true
+        ipcServer?.stop()
+        unregisterGlobalHotkey()
+    }
+
+    private func resumeAfterFailedUpdate() {
+        handedOffToUpdate = false
+        startIPCServer()
+        registerGlobalHotkey()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
         ipcServer?.stop()
-        ipcServer = nil
         DistributedNotificationCenter.default().removeObserver(self)
         appearanceObservation?.invalidate()
         appearanceObservation = nil
@@ -580,51 +714,81 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private final class IPCResultBox: @unchecked Sendable {
-        private let lock = NSLock()
-        private var value: IPCResponse
-
-        init(_ initial: IPCResponse) {
-            self.value = initial
-        }
-
-        func set(_ newValue: IPCResponse) {
-            lock.lock()
-            value = newValue
-            lock.unlock()
-        }
-
-        func get() -> IPCResponse {
-            lock.lock()
-            defer { lock.unlock() }
-            return value
+    private func makeIPCServer() -> FantasmaIPCServer {
+        FantasmaIPCServer(socketPath: FantasmaIPC.defaultSocketPath()) { [weak self] request in
+            IPCMainThreadBridge.run(
+                notRun: IPCResponse(
+                    ok: false,
+                    error: "Fantasma is busy and did not run this request. Try again."
+                ),
+                stillRunning: AppDelegate.stillRunningResponse(for: request.action),
+                work: { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, !self.isQuitting else {
+                            return IPCResponse(ok: false, error: "Fantasma is shutting down.")
+                        }
+                        return self.handleIPCRequest(request)
+                    }
+                }
+            )
         }
     }
 
-    private func startIPCServer() {
-        let server = FantasmaIPCServer(socketPath: FantasmaIPC.defaultSocketPath()) { [weak self] request in
-            let fallback = IPCResponse(ok: false, error: "Fantasma is shutting down.")
-            let box = IPCResultBox(IPCResponse(ok: false, error: "Fantasma did not respond to the IPC request in time."))
-            let done = DispatchSemaphore(value: 0)
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, !self.isQuitting else {
-                        box.set(fallback)
-                        done.signal()
-                        return
-                    }
-                    box.set(self.handleIPCRequest(request))
-                    done.signal()
-                }
-            }
-            _ = done.wait(timeout: .now() + 5.0)
-            return box.get()
-        }
+    /// Starts (or restarts) the IPC server; nil on success.
+    @discardableResult
+    private func startIPCServer() -> FantasmaIPCError? {
+        let server = ipcServer ?? makeIPCServer()
+        ipcServer = server
         do {
             try server.start()
-            ipcServer = server
+            return nil
         } catch {
-            fantasmaLog("ipc server failed to start: \(error.localizedDescription)")
+            let failure = error as? FantasmaIPCError ?? .ioError(error.localizedDescription)
+            if failure != .alreadyListening {
+                fantasmaLog("ipc server failed to start: \(failure.localizedDescription)")
+            }
+            return failure
+        }
+    }
+
+    /// Another instance owns the socket: hand it this launch and exit, or
+    /// keep launching and take the socket over once that instance is gone.
+    private func resolveOccupiedSocket() {
+        fantasmaLog("another instance is listening on the ipc socket")
+        let action = Self.occupiedSocketAction(
+            command: launchCommandOverride,
+            pinned: pinned,
+            launchedByLaunchd: getppid() == 1
+        )
+        if case .forward(let request) = action {
+            let result = FantasmaIPCClient.send(
+                request,
+                timeoutSeconds: Self.forwardTimeoutSeconds
+            )
+            if Self.forwardSucceeded(result) {
+                exit(0)
+            }
+            fantasmaLog("could not forward launch to the running instance: \(result)")
+        }
+        scheduleIPCTakeover(attemptsLeft: 30)
+    }
+
+    private func scheduleIPCTakeover(attemptsLeft: Int) {
+        guard attemptsLeft > 0 else {
+            fantasmaLog("ipc socket still in use; running without ipc")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, !self.isQuitting, !self.handedOffToUpdate else { return }
+            guard self.startIPCServer() == nil else {
+                self.scheduleIPCTakeover(attemptsLeft: attemptsLeft - 1)
+                return
+            }
+            fantasmaLog("ipc socket taken over")
+            if let hotkey = self.refusedLaunchHotkey, self.config.hotkey.isEmpty {
+                self.config.hotkey = hotkey
+                self.registerGlobalHotkey()
+            }
         }
     }
 
@@ -640,8 +804,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             openSettings(nil)
             return IPCResponse(ok: true)
         case .reloadConfig:
-            reloadConfig()
-            return IPCResponse(ok: true)
+            let failure = reloadConfig()
+            return IPCResponse(ok: failure == nil, error: failure)
         }
     }
 
@@ -665,23 +829,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func reloadConfig() {
+    /// Applies the config file to the running app. Returns what went wrong
+    /// (unreadable file, rejected or unavailable hotkey), or nil.
+    private func reloadConfig() -> String? {
         let previous = config
         let loaded = FantasmaConfigLoader.loadWithDiagnostics()
         // An unreadable primary config is a transient failure, not the
         // user clearing their settings — keep the previous config intact.
         guard let nextConfig = Self.resolvedReloadConfig(previous: previous, loaded: loaded) else {
             fantasmaLog("config read failed; keeping previous config")
-            return
+            return Self.reloadFailure(for: loaded)
         }
-        if loaded.config.hotkey.isEmpty,
-           let invalidHotkey = loaded.diagnostics.first(where: { $0.key == "hotkey" && $0.kind == .invalidValue }) {
+        var failure = Self.reloadFailure(for: loaded)
+        if loaded.config.hotkey.isEmpty, loaded.hasInvalidHotkey,
+           let invalidHotkey = loaded.diagnostics.last(where: { $0.key == "hotkey" && $0.kind == .invalidValue }) {
             fantasmaLog("ignoring invalid hotkey during reload (\(invalidHotkey.message)); keeping previous binding \"\(previous.hotkey)\"")
         }
         config = nextConfig
-        guard config != previous else { return }
+        guard config != previous else { return failure }
         syncStatusMenu()
-        rebindHotkeyIfNeeded(previous: previous)
+        failure = rebindHotkeyIfNeeded(previous: previous) ?? failure
         let themeChanged = config.theme != previous.theme
             || config.themeLight != previous.themeLight
             || config.themeDark != previous.themeDark
@@ -690,7 +857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for controller in normalWindows {
                 controller.applyTheme(named: themeName)
             }
-            if !config.clearOnOpen, let surface {
+            if let surface {
                 surface.applyTheme(named: themeName)
                 dragBar?.terminalBackground = surface.backgroundColor
             }
@@ -700,27 +867,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // values with no further work. Theme changes apply in place above;
         // the one safe full rebuild is the float's surface under clear_on_open
         // — that shell dies on the next hide anyway, so rebuilding it now
-        // honors theme/font/padding/link/command changes immediately.
-        guard config.clearOnOpen, let window else { return }
+        // honors font/padding/link/command changes immediately.
+        guard config.clearOnOpen, let window else { return failure }
         if !window.isVisible {
-            if let surface {
-                findBar?.close()
-                findBar = nil
-                cwdTracker.remove(ObjectIdentifier(surface))
-                surface.teardown()
-                self.surface = nil
-                window.contentView = nil
-            }
-            return
+            releaseFloatSurface()
+            return failure
         }
-        let surfaceChanged = themeChanged
-            || config.fontSize != previous.fontSize
-            || config.padding != previous.padding
-            || config.fontFamily != previous.fontFamily
-            || config.copyOnSelect != previous.copyOnSelect
-            || config.linkUrl != previous.linkUrl
-            || config.command != previous.command
-        guard surfaceChanged, let surface else { return }
+        let needsRebuild = Self.floatNeedsRebuild(
+            previous: previous,
+            current: config,
+            hasCommandOverride: launchCommandOverride != nil
+        )
+        guard needsRebuild, let surface else { return failure }
         findBar?.close()
         findBar = nil
         cwdTracker.remove(ObjectIdentifier(surface))
@@ -732,6 +890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if window.isKeyWindow {
             focusContent()
         }
+        return failure
     }
 
     /// Named phase: rebind the global hotkey when a reload changed it.
@@ -739,18 +898,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// must rebind even when `clear_on_open` or a surface no-op would
     /// otherwise return. Invalid edits are rejected before tearing down the
     /// live hotkey, and Carbon register failure rolls back to the previous
-    /// working combo so a live hotkey is never left dead.
-    private func rebindHotkeyIfNeeded(previous: FantasmaConfig) {
-        guard HotkeyParser.changed(previous: previous.hotkey, current: config.hotkey) else { return }
-        if case .invalid(let rawValue) = HotkeyParser.parse(config.hotkey) {
+    /// working combo so a live hotkey is never left dead. Returns what went
+    /// wrong, or nil.
+    private func rebindHotkeyIfNeeded(previous: FantasmaConfig) -> String? {
+        guard HotkeyParser.changed(previous: previous.hotkey, current: config.hotkey) else { return nil }
+        refusedLaunchHotkey = nil
+        let requested = config.hotkey
+        if case .invalid(let rawValue) = HotkeyParser.parse(requested) {
             config.hotkey = previous.hotkey
             fantasmaLog("hotkey config \"\(rawValue)\" is invalid; keeping previous binding \"\(previous.hotkey)\"")
-            return
+            return "The hotkey \"\(rawValue)\" is invalid."
         }
         unregisterGlobalHotkey()
         if registerHotkeyBinding(config.hotkey) {
             fantasmaLog("hotkey rebound: \"\(previous.hotkey)\" → \"\(config.hotkey)\"")
-            return
+            return nil
         }
         if case .hotkey = HotkeyParser.parse(previous.hotkey),
            registerHotkeyBinding(previous.hotkey) {
@@ -758,9 +920,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // reload compare against the binding that is actually live.
             config.hotkey = previous.hotkey
             fantasmaLog("rebind failed; kept previous binding \"\(previous.hotkey)\"")
+            return "macOS refused the hotkey \"\(requested)\". \"\(previous.hotkey)\" is still active."
         } else {
             config.hotkey = ""
             fantasmaLog("rebind failed; hotkey disabled")
+            return "macOS refused the hotkey \"\(requested)\". No hotkey is active."
         }
     }
 
@@ -807,10 +971,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func quitFromShellExit() {
+    private func floatShellExited(_ exited: TerminalSurface) {
         guard !isQuitting else { return }
-        isQuitting = true
-        NSApp.terminate(nil)
+        switch Self.floatShellExitAction(hasNormalWindows: !normalWindows.isEmpty) {
+        case .quit:
+            isQuitting = true
+            NSApp.terminate(nil)
+        case .retireFloat:
+            // Next turn: this runs inside the surface's own close callback.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isQuitting, self.surface === exited else { return }
+                fantasmaLog("float shell exited with tiled windows open → hide")
+                self.hide()
+                // hide() keeps the surface under clear_on_open = false; the
+                // dead one must go so the next summon starts a new shell.
+                self.releaseFloatSurface()
+            }
+        }
+    }
+
+    /// Ends the float's shell and drops its views; the next summon attaches
+    /// a fresh surface.
+    private func releaseFloatSurface() {
+        guard let surface else { return }
+        findBar?.close()
+        findBar = nil
+        cwdTracker.remove(ObjectIdentifier(surface))
+        surface.teardown()
+        self.surface = nil
+        // Release the dead Metal view tree instead of retaining it as
+        // invisible contentView content between summons.
+        window?.contentView = nil
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -847,8 +1038,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: launchCommandOverride
         )
         trackWorkingDirectory(of: surface)
-        surface.onShellExit = { [weak self] in
-            self?.quitFromShellExit()
+        surface.onShellExit = { [weak self, weak surface] in
+            guard let surface else { return }
+            self?.floatShellExited(surface)
         }
 
         // The terminal view renders into its own Metal layer, which does not
@@ -1191,15 +1383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // clear_on_open (R17): the shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
         if config.clearOnOpen {
-            findBar = nil
-            if let surface {
-                cwdTracker.remove(ObjectIdentifier(surface))
-            }
-            surface?.teardown()
-            surface = nil
-            // Release the dead Metal view tree instead of retaining it as
-            // invisible contentView content between summons.
-            window.contentView = nil
+            releaseFloatSurface()
         }
         downgradeToAccessoryIfAppropriate()
     }
@@ -1209,7 +1393,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Registers the configured binding. Returns false only when Carbon
     /// rejected the install/register — a disabled or invalid config is a
     /// carried-out "off" state, not a failure.
-    @discardableResult
     private func registerHotkeyBinding(_ raw: String) -> Bool {
         switch HotkeyParser.parse(raw) {
         case .disabled:
@@ -1267,8 +1450,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Registers the configured hotkey from a clean state. A refused binding
+    /// is dropped from the live config so the next reload tries it again
+    /// instead of seeing no change.
     private func registerGlobalHotkey() {
-        registerHotkeyBinding(config.hotkey)
+        unregisterGlobalHotkey()
+        refusedLaunchHotkey = nil
+        guard !registerHotkeyBinding(config.hotkey) else { return }
+        refusedLaunchHotkey = config.hotkey
+        config.hotkey = ""
     }
 
     private func unregisterGlobalHotkey() {

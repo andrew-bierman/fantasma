@@ -85,3 +85,9 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
         run: scripts/e2e.sh --bundle-only
+
+      - name: Live IPC E2E
+        env:
+          FANTASMA_E2E_LIVE: "1"
+          TMPDIR: ${{ runner.temp }}
+        run: scripts/e2e-live-ipc.sh "$PWD/Fantasma.app"

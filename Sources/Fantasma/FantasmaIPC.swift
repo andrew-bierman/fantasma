@@ -331,14 +331,42 @@ enum FantasmaIPC {
         return addr
     }
 
-    static func configureSocket(_ fd: Int32, timeoutSeconds: Int) {
+    static func configureSocket(_ fd: Int32) {
         _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         var noSigPipe: Int32 = 1
         _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
-        if timeoutSeconds > 0 {
-            var tv = timeval(tv_sec: timeoutSeconds, tv_usec: 0)
-            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
-            _ = setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+    }
+
+    /// Monotonic deadline in `DispatchTime` uptime nanoseconds; nil means no limit.
+    static func deadline(afterSeconds seconds: Int) -> UInt64? {
+        guard seconds > 0 else { return nil }
+        return DispatchTime.now().uptimeNanoseconds + UInt64(seconds) * 1_000_000_000
+    }
+
+    private static func setNonBlocking(_ fd: Int32) {
+        let flags = fcntl(fd, F_GETFL, 0)
+        if flags >= 0, flags & O_NONBLOCK == 0 {
+            _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK)
+        }
+    }
+
+    /// Waits until `fd` is ready. Returns nil when ready, otherwise an errno value.
+    private static func waitUntilReady(_ fd: Int32, events: Int32, deadline: UInt64?) -> Int32? {
+        while true {
+            var timeoutMilliseconds: Int32 = -1
+            if let deadline {
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now < deadline else { return ETIMEDOUT }
+                let milliseconds = (deadline - now + 999_999) / 1_000_000
+                timeoutMilliseconds = Int32(clamping: milliseconds)
+            }
+            var descriptor = pollfd(fd: fd, events: Int16(events), revents: 0)
+            let ready = Darwin.poll(&descriptor, 1, timeoutMilliseconds)
+            if ready > 0 { return nil }
+            if ready < 0 {
+                let err = errno
+                if err != EINTR { return err }
+            }
         }
     }
 
@@ -418,9 +446,11 @@ enum FantasmaIPC {
         }
     }
 
-    static func writeAll(_ data: Data, to fd: Int32) -> Bool {
-        data.withUnsafeBytes { rawBuffer in
-            guard let base = rawBuffer.baseAddress else { return true }
+    /// Writes all of `data` before `deadline`. Returns nil on success, otherwise an errno value.
+    static func writeAll(_ data: Data, to fd: Int32, deadline: UInt64?) -> Int32? {
+        setNonBlocking(fd)
+        return data.withUnsafeBytes { rawBuffer -> Int32? in
+            guard let base = rawBuffer.baseAddress else { return nil }
             var offset = 0
             while offset < rawBuffer.count {
                 let written = Darwin.write(fd, base.advanced(by: offset), rawBuffer.count - offset)
@@ -428,12 +458,16 @@ enum FantasmaIPC {
                     offset += written
                     continue
                 }
-                if written < 0, errno == EINTR {
+                let err = written < 0 ? errno : EIO
+                if err == EINTR {
                     continue
                 }
-                return false
+                guard err == EAGAIN else { return err }
+                if let waitError = waitUntilReady(fd, events: POLLOUT, deadline: deadline) {
+                    return waitError
+                }
             }
-            return true
+            return nil
         }
     }
 
@@ -443,7 +477,10 @@ enum FantasmaIPC {
         case ioError(Int32)
     }
 
-    static func readLine(from fd: Int32, maxBytes: Int) -> LineReadResult {
+    /// Reads one line. `deadline` bounds the whole line, not each `read()`, so a
+    /// peer trickling bytes cannot extend it.
+    static func readLine(from fd: Int32, maxBytes: Int, deadline: UInt64?) -> LineReadResult {
+        setNonBlocking(fd)
         var collected = Data()
         var buffer = [UInt8](repeating: 0, count: 1024)
         while true {
@@ -468,10 +505,14 @@ enum FantasmaIPC {
             if count == 0 {
                 return .data(collected)
             }
-            if errno == EINTR {
+            let err = errno
+            if err == EINTR {
                 continue
             }
-            return .ioError(errno)
+            guard err == EAGAIN else { return .ioError(err) }
+            if let waitError = waitUntilReady(fd, events: POLLIN, deadline: deadline) {
+                return .ioError(waitError)
+            }
         }
     }
 }
@@ -497,10 +538,10 @@ final class FantasmaIPCServer: @unchecked Sendable {
         attributes: .concurrent
     )
     private let concurrencyLimit = DispatchSemaphore(value: FantasmaIPC.maxConcurrentConnections)
+    /// Held for all of `start()` and `stop()` so they never interleave.
     private let stateLock = NSLock()
     private var readSource: DispatchSourceRead?
     private var boundIdentity: BoundSocketIdentity?
-    private var isStopped = false
 
     init(
         socketPath: String = FantasmaIPC.defaultSocketPath(),
@@ -532,14 +573,16 @@ final class FantasmaIPCServer: @unchecked Sendable {
 
     func start() throws {
         stateLock.lock()
-        guard readSource == nil else {
-            stateLock.unlock()
-            return
-        }
-        isStopped = false
-        stateLock.unlock()
+        defer { stateLock.unlock() }
+        guard readSource == nil else { return }
 
         try FantasmaIPC.prepareSocketDirectory(for: socketPath)
+        let startupLockFD = try acquireStartupLock()
+        defer {
+            // Unlock explicitly: a concurrently forked child may still share this descriptor.
+            _ = flock(startupLockFD, LOCK_UN)
+            Darwin.close(startupLockFD)
+        }
         try removeStaleSocketIfSafe()
 
         var addr = try FantasmaIPC.makeSockAddrUn(path: socketPath)
@@ -547,7 +590,7 @@ final class FantasmaIPCServer: @unchecked Sendable {
         guard listenFD >= 0 else {
             throw FantasmaIPCError.ioError("Failed to create Unix socket (errno \(errno)).")
         }
-        FantasmaIPC.configureSocket(listenFD, timeoutSeconds: 0)
+        FantasmaIPC.configureSocket(listenFD)
 
         var bound = false
         defer {
@@ -602,35 +645,52 @@ final class FantasmaIPCServer: @unchecked Sendable {
             Darwin.close(listenFD)
         }
 
-        stateLock.lock()
-        if isStopped {
-            stateLock.unlock()
-            source.cancel()
-            unlinkOwnedSocket(BoundSocketIdentity(dev: boundStat.st_dev, ino: boundStat.st_ino))
-            bound = true
-            return
-        }
         readSource = source
         boundIdentity = BoundSocketIdentity(dev: boundStat.st_dev, ino: boundStat.st_ino)
         bound = true
-        stateLock.unlock()
-
         source.resume()
     }
 
     func stop() {
         stateLock.lock()
-        isStopped = true
-        let source = readSource
-        readSource = nil
-        let identity = boundIdentity
-        boundIdentity = nil
-        stateLock.unlock()
+        defer { stateLock.unlock() }
 
-        source?.cancel()
-        if let identity {
-            unlinkOwnedSocket(identity)
+        // Unlink while still listening: once the listener closes, another instance
+        // may treat the path as stale and bind its own socket there.
+        if let boundIdentity {
+            unlinkOwnedSocket(boundIdentity)
         }
+        boundIdentity = nil
+        readSource?.cancel()
+        readSource = nil
+    }
+
+    /// Serializes startup across processes. A socket that is bound but not yet
+    /// listening refuses connections exactly like a stale one, so without this
+    /// lock two starting instances can unlink each other's socket.
+    private func acquireStartupLock() throws -> Int32 {
+        let fd = open(socketPath + ".lock", O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            let err = errno
+            throw FantasmaIPCError.ioError("Failed to open IPC startup lock (errno \(err)).")
+        }
+        // Normally held for a few syscalls. Wait briefly so `.alreadyListening` means the
+        // other instance can take requests, but never hang on a suspended one.
+        let deadline = FantasmaIPC.deadline(afterSeconds: 1) ?? 0
+        while flock(fd, LOCK_EX | LOCK_NB) != 0 {
+            let err = errno
+            if err == EINTR { continue }
+            if err == EWOULDBLOCK, DispatchTime.now().uptimeNanoseconds < deadline {
+                usleep(10_000)
+                continue
+            }
+            Darwin.close(fd)
+            if err == EWOULDBLOCK {
+                throw FantasmaIPCError.alreadyListening
+            }
+            throw FantasmaIPCError.ioError("Failed to lock IPC startup (errno \(err)).")
+        }
+        return fd
     }
 
     private func unlinkOwnedSocket(_ identity: BoundSocketIdentity) {
@@ -665,7 +725,7 @@ final class FantasmaIPCServer: @unchecked Sendable {
             throw FantasmaIPCError.ioError("Failed to create probe socket (errno \(errno)).")
         }
         defer { Darwin.close(probeFD) }
-        FantasmaIPC.configureSocket(probeFD, timeoutSeconds: 1)
+        FantasmaIPC.configureSocket(probeFD)
 
         let connectResult = withUnsafePointer(to: &addr) { ptr in
             ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
@@ -692,11 +752,7 @@ final class FantasmaIPCServer: @unchecked Sendable {
                 break
             }
 
-            let flags = fcntl(clientFD, F_GETFL, 0)
-            if flags >= 0 {
-                _ = fcntl(clientFD, F_SETFL, flags & ~O_NONBLOCK)
-            }
-            FantasmaIPC.configureSocket(clientFD, timeoutSeconds: ioTimeoutSeconds)
+            FantasmaIPC.configureSocket(clientFD)
 
             if concurrencyLimit.wait(timeout: .now()) != .success {
                 sendResponse(
@@ -707,10 +763,12 @@ final class FantasmaIPCServer: @unchecked Sendable {
                 continue
             }
 
-            workerQueue.async { [weak self] in
+            // Capture the semaphore itself: if the server is released mid-request, a
+            // skipped signal would make libdispatch trap when the semaphore is freed.
+            workerQueue.async { [weak self, concurrencyLimit] in
                 defer {
                     Darwin.close(clientFD)
-                    self?.concurrencyLimit.signal()
+                    concurrencyLimit.signal()
                 }
                 self?.handleClient(fd: clientFD)
             }
@@ -728,7 +786,8 @@ final class FantasmaIPCServer: @unchecked Sendable {
         }
 
         let payloadData: Data
-        switch FantasmaIPC.readLine(from: fd, maxBytes: FantasmaIPC.maxRequestBytes) {
+        let readDeadline = FantasmaIPC.deadline(afterSeconds: ioTimeoutSeconds)
+        switch FantasmaIPC.readLine(from: fd, maxBytes: FantasmaIPC.maxRequestBytes, deadline: readDeadline) {
         case .tooLarge:
             sendResponse(IPCResponse(ok: false, error: "IPC request exceeds maximum size."), to: fd)
             return
@@ -767,17 +826,21 @@ final class FantasmaIPCServer: @unchecked Sendable {
     private func sendResponse(_ response: IPCResponse, to fd: Int32) {
         guard var encoded = try? JSONEncoder().encode(response) else { return }
         encoded.append(0x0A)
-        _ = FantasmaIPC.writeAll(encoded, to: fd)
+        _ = FantasmaIPC.writeAll(encoded, to: fd, deadline: FantasmaIPC.deadline(afterSeconds: ioTimeoutSeconds))
         _ = Darwin.shutdown(fd, SHUT_WR)
     }
 }
 
 enum FantasmaIPCClient {
+    /// Longer than the server's worst case (2 s read + 5 s handler + 2 s write), so
+    /// the server's own timeout error arrives before the client gives up.
+    static let defaultTimeoutSeconds = 10
+
     static func send(
         _ request: IPCRequest,
         socketPath: String = FantasmaIPC.defaultSocketPath(),
         authenticator: FantasmaIPCPeerAuthenticator = .init(),
-        timeoutSeconds: Int = 5
+        timeoutSeconds: Int = FantasmaIPCClient.defaultTimeoutSeconds
     ) -> Result<IPCResponse, FantasmaIPCError> {
         send(
             request,
@@ -791,7 +854,7 @@ enum FantasmaIPCClient {
         _ request: IPCRequest,
         socketPath: String,
         peerValidator: (Int32) -> Result<FantasmaIPCPeerIdentity, FantasmaIPCError>,
-        timeoutSeconds: Int = 5
+        timeoutSeconds: Int = FantasmaIPCClient.defaultTimeoutSeconds
     ) -> Result<IPCResponse, FantasmaIPCError> {
         switch request.validated() {
         case .failure(let error):
@@ -822,7 +885,7 @@ enum FantasmaIPCClient {
             return .failure(.ioError("Failed to create client socket (errno \(errno))."))
         }
         defer { Darwin.close(fd) }
-        FantasmaIPC.configureSocket(fd, timeoutSeconds: timeoutSeconds)
+        FantasmaIPC.configureSocket(fd)
 
         var mutableAddr = addr
         let connectResult = withUnsafePointer(to: &mutableAddr) { ptr in
@@ -857,12 +920,25 @@ enum FantasmaIPCClient {
         guard encoded.count - 1 <= FantasmaIPC.maxRequestBytes else {
             return .failure(.invalidRequest("IPC request exceeds maximum size."))
         }
-        guard FantasmaIPC.writeAll(encoded, to: fd) else {
-            return .failure(.ioError("Failed to send IPC request (errno \(errno))."))
+        let deadline = FantasmaIPC.deadline(afterSeconds: timeoutSeconds)
+        if let writeError = FantasmaIPC.writeAll(encoded, to: fd, deadline: deadline) {
+            // The server may reject (unauthorized, too busy) and close before reading
+            // the request. Its response is still buffered here, so report that instead.
+            if writeError == EPIPE || writeError == ECONNRESET,
+               case .data(let data) = FantasmaIPC.readLine(
+                   from: fd,
+                   maxBytes: FantasmaIPC.maxResponseBytes,
+                   deadline: deadline
+               ),
+               let response = try? JSONDecoder().decode(IPCResponse.self, from: data),
+               !response.ok {
+                return .success(response)
+            }
+            return .failure(.ioError("Failed to send IPC request (errno \(writeError))."))
         }
         _ = Darwin.shutdown(fd, SHUT_WR)
 
-        switch FantasmaIPC.readLine(from: fd, maxBytes: FantasmaIPC.maxResponseBytes) {
+        switch FantasmaIPC.readLine(from: fd, maxBytes: FantasmaIPC.maxResponseBytes, deadline: deadline) {
         case .tooLarge:
             return .failure(.protocolError("IPC response exceeded maximum size."))
         case .ioError(let err):

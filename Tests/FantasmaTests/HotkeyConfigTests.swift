@@ -143,6 +143,19 @@ final class HotkeyConfigTests: XCTestCase {
         )
     }
 
+    func testSpacesAroundPlusAreIgnored() {
+        XCTAssertEqual(
+            parse("cmd + grave"),
+            .hotkey(HotkeyBinding(modifiers: UInt32(cmdKey), keyCode: UInt32(kVK_ANSI_Grave)))
+        )
+        XCTAssertEqual(parse("Ctrl +\tShift+ Space"), parse("ctrl+shift+space"))
+
+        // Blank tokens, spaces inside a token and duplicates stay invalid.
+        for raw in ["cmd + + grave", "cmd +", "+ grave", "cmd grave", "c md + grave", "cmd + command + grave", "cmd + shift"] {
+            XCTAssertEqual(parse(raw), .invalid(raw))
+        }
+    }
+
     func testDuplicateModifiersAreInvalid() {
         XCTAssertEqual(parse("cmd+cmd+grave"), .invalid("cmd+cmd+grave"))
         XCTAssertEqual(parse("cmd+command+grave"), .invalid("cmd+command+grave"))

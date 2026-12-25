@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import XCTest
 @testable import Fantasma
@@ -774,6 +775,113 @@ final class FantasmaCLITests: XCTestCase {
             XCTAssertTrue(outLines[0].hasSuffix("-suffix"))
             XCTAssertTrue(errLines.isEmpty)
         }
+    }
+
+    func testVerifyBundleReportsChildKilledBySignalAsFailure() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let rootURL = URL(fileURLWithPath: dir, isDirectory: true)
+        let macOSDir = rootURL.appendingPathComponent("Fantasma.app/Contents/MacOS", isDirectory: true)
+        let binDir = rootURL.appendingPathComponent("bin", isDirectory: true)
+        let binaryURL = macOSDir.appendingPathComponent("Fantasma")
+        let symlinkURL = binDir.appendingPathComponent("fantasma")
+        try FileManager.default.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        try Data("#!/bin/sh\necho before\nkill -KILL $$\n".utf8).write(to: binaryURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binaryURL.path)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: binaryURL)
+
+        var outLines: [String] = []
+        var errLines: [String] = []
+        let exitCode = FantasmaCLI.verifyBundle(
+            executablePath: symlinkURL.path,
+            bundleURL: binDir,
+            environment: ["PATH": "/usr/bin:/bin"],
+            stdout: { outLines.append($0) },
+            stderr: { errLines.append($0) }
+        )
+        XCTAssertEqual(exitCode, 1)
+        XCTAssertEqual(outLines, ["before"])
+        XCTAssertEqual(errLines, ["Bundle verification was terminated by signal 9."])
+    }
+
+    func testUnwritableStandardErrorStillReturnsUsageExitCode() throws {
+        // A read-only descriptor fails writes with EBADF, like `2>&-`, without
+        // freeing fd 2 for reuse by the test process.
+        let savedStderr = Darwin.dup(STDERR_FILENO)
+        try XCTSkipIf(savedStderr < 0, "Could not save stderr")
+        let readOnly = Darwin.open("/dev/null", O_RDONLY)
+        _ = Darwin.dup2(readOnly, STDERR_FILENO)
+        let exitCode = FantasmaCLI.handle(["--bogus"])
+        _ = Darwin.dup2(savedStderr, STDERR_FILENO)
+        Darwin.close(savedStderr)
+        Darwin.close(readOnly)
+
+        XCTAssertGreaterThanOrEqual(readOnly, 0)
+        XCTAssertEqual(exitCode, 2)
+    }
+
+    func testResolveAppBundleURLFollowsRelativeSymlinkChain() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let rootURL = URL(fileURLWithPath: dir, isDirectory: true)
+        let appURL = rootURL.appendingPathComponent("Fantasma.app", isDirectory: true)
+        let macOSDir = appURL.appendingPathComponent("Contents/MacOS", isDirectory: true)
+        let binDir = rootURL.appendingPathComponent("bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: macOSDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: binDir, withIntermediateDirectories: true)
+        try Data().write(to: macOSDir.appendingPathComponent("Fantasma"))
+        let hop = binDir.appendingPathComponent("hop").path
+        let link = binDir.appendingPathComponent("fantasma").path
+        try FileManager.default.createSymbolicLink(
+            atPath: hop, withDestinationPath: "../Fantasma.app/Contents/MacOS/Fantasma"
+        )
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: "hop")
+
+        XCTAssertEqual(
+            FantasmaCLI.resolveAppBundleURL(executablePath: link, bundleURL: binDir)?
+                .resolvingSymlinksInPath().path,
+            appURL.resolvingSymlinksInPath().path
+        )
+    }
+
+    func testExtremeFrameValuesAreRejectedOrClamped() throws {
+        var errLines: [String] = []
+        let overflow = FantasmaCLI.handle(
+            ["+toggle-float", "--width=9223372036854775808"],
+            send: { _ in
+                XCTFail("Should not send IPC for an overflowing width")
+                return .success(IPCResponse(ok: true))
+            },
+            stdout: { _ in },
+            stderr: { errLines.append($0) }
+        )
+        XCTAssertEqual(overflow, 2)
+        XCTAssertEqual(errLines.first, "Invalid integer for --width: 9223372036854775808")
+
+        var sentRequest: IPCRequest?
+        let accepted = FantasmaCLI.handle(
+            ["+toggle-float", "--width=\(Int.max)", "--height", "\(Int.max)", "--x", "\(Int.min)", "--y=\(Int.min)"],
+            send: { request in
+                sentRequest = request
+                return .success(IPCResponse(ok: true))
+            },
+            stdout: { _ in },
+            stderr: { _ in }
+        )
+        XCTAssertEqual(accepted, 0)
+        let visible = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let oneShot = try XCTUnwrap(sentRequest?.frame?.toFloatFrameState())
+        XCTAssertEqual(
+            OverlayGeometry.oneShotFrame(
+                current: NSRect(x: 100, y: 100, width: 560, height: 360),
+                override: oneShot,
+                visibleFrame: visible
+            ),
+            visible
+        )
     }
 
     func testVerifyBundleRejectsEmptyNonExistentAndFileResourceDirectories() throws {
