@@ -452,6 +452,7 @@ wait_for "the find bar to open" 30 log_has "find open"
 type_text "findword"
 needle="$(system_events 'tell process "Fantasma" to return value of (value of attribute "AXFocusedUIElement")')"
 expect "text in the find field" "$needle" "findword"
+expect "VoiceOver label of the find field" "$(system_events 'tell process "Fantasma" to return value of attribute "AXDescription" of (value of attribute "AXFocusedUIElement")')" "Find in terminal"
 screenshot 4-find
 press 'key code 53'
 wait_for "Escape to close the find bar" 30 log_has "find close"
@@ -505,7 +506,8 @@ wait_for "the saved hotkey to hide the relaunched float" 50 windows_are 0
 # --- Flow 6: Update check menu item ---
 say_step "Flow 6: Check for Updates menu item present"
 STATUS_ITEM='menu bar item 1 of (value of attribute "AXExtrasMenuBar")'
-system_events "tell process \"Fantasma\" to click $STATUS_ITEM"
+# The open menu can hold up the reply to the click; the item check below decides.
+system_events "tell process \"Fantasma\" to click $STATUS_ITEM" || true
 sleep 0.5
 screenshot 6-menu
 has_update_item="$(system_events "tell process \"Fantasma\" to return exists menu item \"Check for Updates…\" of menu 1 of $STATUS_ITEM" || echo false)"
