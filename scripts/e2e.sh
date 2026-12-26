@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # End-to-end QA walkthrough suite for Fantasma (issue #64).
 #
+# The GUI walkthrough saves a screenshot per flow to $FANTASMA_E2E_ARTIFACTS
+# (default .build/gui-e2e).
+#
 # Modes:
 #   --bundle-only       Verify built Fantasma.app bundle, signature, Info.plist,
 #                       and non-GUI CLI actions (+verify-bundle, +help,
 #                       +list-themes, +show-config) without Accessibility.
-#                       Safe for macos-latest CI runners.
+#                       Runs in the CI build job.
 #   (default)           Run bundle checks + full macOS GUI E2E walkthrough
 #                       (Flows 1-6) via osascript/Accessibility. Requires a
 #                       logged-in macOS session with Accessibility permission.
@@ -34,7 +37,7 @@ for arg in "$@"; do
     --install-live) INSTALL_LIVE=1 ;;
     --release-integrity) RELEASE_INTEGRITY=1 ;;
     -h|--help)
-      sed -n '2,20p' "$0"
+      sed -n '2,19p' "$0"
       exit 0
       ;;
     *)
@@ -246,117 +249,264 @@ backup_file "$STATE_PATH" "state.toml"
 pkill -x Fantasma 2>/dev/null || true
 sleep 1
 
+# --- Helpers -----------------------------------------------------------------
+LOG_PATH="$HOME/Library/Logs/fantasma.log"
+ARTIFACTS="${FANTASMA_E2E_ARTIFACTS:-$ROOT/.build/gui-e2e}"
+mkdir -p "$ARTIFACTS"
+
+system_events() {
+  "$OSASC" -e "tell application \"System Events\" to $1"
+}
+
 count_windows() {
-  "$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to return count of windows' 2>/dev/null || echo 0
+  system_events 'tell process "Fantasma" to return count of windows' 2>/dev/null || echo 0
 }
 
 count_processes() {
   pgrep -x Fantasma 2>/dev/null | wc -l | tr -d '[:space:]'
 }
 
-wait_for_file() {
-  local file="$1" timeout_tenths="${2:-50}" i=0
-  while [[ ! -s "$file" && "$i" -lt "$timeout_tenths" ]]; do
-    sleep 0.1
-    i=$((i + 1))
-  done
-  [[ -s "$file" ]]
+screenshot() {
+  screencapture -x "$ARTIFACTS/$1.png" || say_fail "screencapture could not write $1.png"
 }
 
-# --- Flow 2: Launch, single process, menu bar item, 10x toggle without leak ---
-say_step "Flow 2: Launch, menu bar item, and 10x summon/dismiss leak check"
+# Everything needed to tell "the app is wrong" from "macOS refused focus".
+say_fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  {
+    echo "frontmost: $(system_events 'return name of first process whose frontmost is true' 2>&1)"
+    echo "Fantasma windows: $(system_events 'tell process "Fantasma" to return name of windows' 2>&1)"
+    echo "Fantasma focus: $(system_events 'tell process "Fantasma" to return role of (value of attribute "AXFocusedUIElement")' 2>&1)"
+    echo "--- fantasma.log ---"
+    tail -n 60 "$LOG_PATH" 2>&1
+  } >&2 || true
+  screencapture -x "$ARTIFACTS/failure.png" || true
+  exit 1
+}
+
+# wait_for "what" TENTHS COMMAND... : polls until COMMAND succeeds.
+wait_for() {
+  local what="$1" tenths="$2"
+  shift 2
+  until "$@"; do
+    [[ "$tenths" -gt 0 ]] || say_fail "Timed out waiting for $what"
+    sleep 0.1
+    tenths=$((tenths - 1))
+  done
+}
+
+windows_are() { [[ "$(count_windows)" == "$1" ]]; }
+
+LOG_MARK=0
+mark_log() { LOG_MARK="$(wc -l < "$LOG_PATH" 2>/dev/null || echo 0)"; }
+# log_has LINE : LINE was logged, exactly, since mark_log. No grep -q: it exits
+# early, which pipefail would report as a failure of tail.
+log_has() {
+  tail -n "+$((LOG_MARK + 1))" "$LOG_PATH" 2>/dev/null | cut -d' ' -f2- | grep -Fx -- "$1" >/dev/null
+}
+
+# The float only hides on focus loss once it has held focus for a second.
+wait_until_armed() { wait_for "the float to take and hold focus" 100 log_has "armed"; }
+
+show_float() {
+  mark_log
+  "$BIN_PATH" +toggle-float
+  wait_for "the float to appear" 50 windows_are 1
+  wait_until_armed
+}
+
+hide_float() {
+  "$BIN_PATH" +toggle-float
+  wait_for "the float to hide" 50 windows_are 0
+}
+
+type_text() {
+  "$OSASC" -e 'on run argv' \
+    -e 'tell application "System Events" to keystroke (item 1 of argv)' \
+    -e 'end run' -- "$1"
+}
+
+press() { system_events "$1"; }
+press_return() { press 'key code 36'; }
+
+# Types COMMAND into whatever has the keyboard and prints what it wrote. Never
+# activates the app first: input has to work the way a person finds it.
+shell_output() {
+  local file
+  file="$E2E_WORK_DIR/out.$RANDOM$RANDOM"
+  type_text "{ $1; } > $file.part; mv $file.part $file"
+  press_return
+  wait_for "the shell to run: $1" 100 test -s "$file"
+  cat "$file"
+}
+
+expect() { [[ "$2" == "$3" ]] || say_fail "$1: got '$2', expected '$3'"; }
+
+write_config() {
+  mkdir -p "$(dirname "$CONFIG_PATH")"
+  printf '%s\n' "$@" > "$CONFIG_PATH"
+}
+
+terminal_rows() { shell_output 'stty size < /dev/tty' | cut -d' ' -f1; }
+chord_g() { press 'key code 5 using {control down, option down, shift down}'; }
+chord_j() { press 'key code 38 using {control down, option down, shift down}'; }
+
+# --- Flow 2: Launch, menu bar item, summon paths, 10x toggle without leak ---
+say_step "Flow 2a: Launch shows one focused float that accepts typing"
+write_config "hotkey = ctrl+alt+shift+g"
+mark_log
 open "$APP_PATH"
-sleep 2
+wait_for "the first float" 100 windows_are 1
+wait_until_armed
 [[ "$(count_processes)" == "1" ]] || say_fail "Expected 1 Fantasma process, got $(count_processes)"
-[[ "$(count_windows)" == "1" ]] || say_fail "Expected 1 initial overlay window, got $(count_windows)"
+expect "typing after launch" "$(shell_output 'echo fantasma-e2e')" "fantasma-e2e"
+screenshot 2-launch
 
-menu_items="$("$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to return count of menu bar items of menu bar 1' 2>/dev/null || echo 0)"
-[[ "$menu_items" -ge 1 ]] || say_fail "Expected Fantasma menu bar item"
+# The extras bar holds status items only; "menu bar 1" can be the app's own menus.
+menu_items="$(system_events 'tell process "Fantasma" to return count of menu bar items of (value of attribute "AXExtrasMenuBar")' || echo 0)"
+expect "status items" "$menu_items" "1"
 
+say_step "Flow 2b: 10x summon/dismiss leak check"
 for iter in $(seq 1 10); do
   "$BIN_PATH" +toggle-float
-  sleep 0.4
-  [[ "$(count_windows)" == "0" ]] || say_fail "Toggle hide failed on iteration $iter"
+  wait_for "hide $iter" 30 windows_are 0
+  mark_log
   "$BIN_PATH" +toggle-float
-  sleep 0.4
-  [[ "$(count_windows)" == "1" ]] || say_fail "Toggle show failed on iteration $iter"
+  wait_for "show $iter" 30 windows_are 1
 done
+[[ "$(count_processes)" == "1" ]] || say_fail "Expected 1 Fantasma process, got $(count_processes)"
+wait_until_armed
 
-# --- Flow 3: Terminal input/output & LastWorkingDirectory persistence ---
-say_step "Flow 3: Terminal PTY output and LastWorkingDirectory persistence"
-MARKER_FILE="$E2E_WORK_DIR/echo.out"
-PWD_FILE="$E2E_WORK_DIR/pwd.out"
+say_step "Flow 2c: Global hotkey summons, hides, and rebinds on reload"
+chord_g
+wait_for "the hotkey to hide the float" 50 windows_are 0
+mark_log
+chord_g
+wait_for "the hotkey to summon the float" 50 windows_are 1
+wait_until_armed
+expect "typing after a hotkey summon" "$(shell_output 'echo summoned')" "summoned"
+chord_g
+wait_for "the hotkey to hide the float again" 50 windows_are 0
+write_config "hotkey = ctrl+alt+shift+j"
+"$BIN_PATH" +reload-config
+chord_g
+sleep 1.5
+windows_are 0 || say_fail "The old hotkey still summons after a rebind"
+mark_log
+chord_j
+wait_for "the new hotkey to summon the float" 50 windows_are 1
+wait_until_armed
+
+say_step "Flow 2d: Reopening the app toggles, focus loss and Cmd+W hide"
+open "$APP_PATH"
+wait_for "reopen to hide the float" 50 windows_are 0
+mark_log
+open "$APP_PATH"
+wait_for "reopen to show the float" 50 windows_are 1
+wait_until_armed
+"$OSASC" -e 'tell application "Finder" to activate'
+wait_for "focus loss to hide the float" 50 windows_are 0
+show_float
+expect "typing after focus loss and a summon" "$(shell_output 'echo back')" "back"
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to hide the float" 50 windows_are 0
+[[ "$(count_processes)" == "1" ]] || say_fail "Cmd+W ended the process"
+
+# --- Flow 3: LastWorkingDirectory across summons and windows ---
+say_step "Flow 3: The last directory carries over to the next float and window"
 SUB_DIR="$E2E_WORK_DIR/subdir"
 mkdir -p "$SUB_DIR"
 SUB_DIR="$(cd "$SUB_DIR" && pwd -P)"
+# Fantasma loads no shell integration, so a plain cd goes unreported.
+report_directory() { printf 'cd %s && printf "\\033]7;file://localhost%%s\\007" "$PWD" > /dev/tty; pwd' "$1"; }
+show_float
+expect "cd in the float" "$(shell_output "$(report_directory "$SUB_DIR")")" "$SUB_DIR"
+hide_float
+show_float
+expect "directory of the next float" "$(shell_output pwd)" "$SUB_DIR"
+screenshot 3-directory
 
-"$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.3' \
-  -e "tell application \"System Events\" to keystroke \"echo fantasma-e2e > '$MARKER_FILE'\" & return"
-wait_for_file "$MARKER_FILE" 50 || say_fail "Terminal did not write $MARKER_FILE"
-grep -qx "fantasma-e2e" "$MARKER_FILE" || say_fail "Unexpected terminal output in $MARKER_FILE"
-
-"$OSASC" -e "tell application \"System Events\" to keystroke \"cd '$SUB_DIR'\" & return"
-sleep 0.5
-"$BIN_PATH" +toggle-float
-sleep 0.5
-"$BIN_PATH" +toggle-float
-sleep 0.5
-"$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.3' \
-  -e "tell application \"System Events\" to keystroke \"pwd > '$PWD_FILE'\" & return"
-wait_for_file "$PWD_FILE" 50 || say_fail "Terminal did not write $PWD_FILE"
-[[ "$(tr -d '[:space:]' < "$PWD_FILE")" == "$SUB_DIR" ]] || \
-  say_fail "LastWorkingDirectory mismatch: got $(cat "$PWD_FILE"), expected $SUB_DIR"
-
-# --- Flow 4: Tiled normal windows, Find bar, Font zoom ---
-say_step "Flow 4: Tiled normal windows, Find bar (Cmd+F), Font zoom (Cmd+=/Cmd+-/Cmd+0)"
+# --- Flow 4: Tiled windows, Find bar, font zoom ---
+say_step "Flow 4a: Tiled windows open in the last directory"
 "$BIN_PATH" +new-window
-sleep 0.8
+wait_for "a tiled window to replace the float" 50 windows_are 1
+OTHER_DIR="$E2E_WORK_DIR/other"
+mkdir -p "$OTHER_DIR"
+OTHER_DIR="$(cd "$OTHER_DIR" && pwd -P)"
+sleep 1
+expect "directory of the first window" "$(shell_output pwd)" "$SUB_DIR"
+expect "cd in the first window" "$(shell_output "$(report_directory "$OTHER_DIR")")" "$OTHER_DIR"
 "$BIN_PATH" +new-window
-sleep 0.8
-win_count="$(count_windows)"
-[[ "$win_count" -ge 2 ]] || say_fail "Expected >= 2 windows after +new-window, got $win_count"
-
-pos_output="$("$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to return {position of window 1, position of window 2}')"
+wait_for "a second tiled window" 50 windows_are 2
+sleep 1
+expect "directory of the second window" "$(shell_output pwd)" "$OTHER_DIR"
+pos_output="$(system_events 'tell process "Fantasma" to return {position of window 1, position of window 2}')"
 [[ -n "$pos_output" ]] || say_fail "Could not read window positions"
 
-"$OSASC" -e 'tell application "Fantasma" to activate' -e 'delay 0.2' \
-  -e 'tell application "System Events" to keystroke "f" using command down' \
-  -e 'delay 0.2' \
-  -e 'tell application "System Events" to keystroke "fantasma"' \
-  -e 'delay 0.2' \
-  -e 'tell application "System Events" to key code 53'
-sleep 0.3
+say_step "Flow 4b: Find takes the keyboard and gives it back"
+mark_log
+press 'keystroke "f" using command down'
+wait_for "the find bar to open" 30 log_has "find open"
+type_text "findword"
+needle="$(system_events 'tell process "Fantasma" to return value of (value of attribute "AXFocusedUIElement")')"
+expect "text in the find field" "$needle" "findword"
+screenshot 4-find
+press 'key code 53'
+wait_for "Escape to close the find bar" 30 log_has "find close"
+# Had the word reached the shell it would be glued to the front of this command.
+expect "the shell after Find" "$(shell_output 'echo clean')" "clean"
 
-"$OSASC" -e 'tell application "System Events" to keystroke "=" using command down' \
-  -e 'delay 0.2' \
-  -e 'tell application "System Events" to keystroke "-" using command down' \
-  -e 'delay 0.2' \
-  -e 'tell application "System Events" to keystroke "0" using command down'
-sleep 0.3
+say_step "Flow 4c: Font zoom changes the grid and resets"
+rows_before="$(terminal_rows)"
+press 'keystroke "=" using command down'
+press 'keystroke "=" using command down'
+rows_zoomed="$(terminal_rows)"
+[[ "$rows_zoomed" -lt "$rows_before" ]] || say_fail "Cmd+= twice left $rows_zoomed rows, was $rows_before"
+screenshot 4-zoom
+press 'keystroke "-" using command down'
+rows_smaller="$(terminal_rows)"
+[[ "$rows_smaller" -gt "$rows_zoomed" ]] || say_fail "Cmd+- left $rows_smaller rows, was $rows_zoomed"
+press 'keystroke "0" using command down'
+expect "rows after Cmd+0" "$(terminal_rows)" "$rows_before"
+
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close the second window" 50 windows_are 1
+expect "typing in the remaining window" "$(shell_output 'echo first')" "first"
 
 # --- Flow 5: Settings & config persistence across relaunch ---
-say_step "Flow 5: Config persistence (hotkey + theme) across relaunch"
-mkdir -p "$(dirname "$CONFIG_PATH")"
-cat > "$CONFIG_PATH" <<CONF
-hotkey = ctrl+option+space
-theme = Solarized Light
-CONF
+say_step "Flow 5a: Cmd+, opens Settings"
+settings_open() { [[ "$(system_events 'tell process "Fantasma" to return exists window "Fantasma Settings"')" == "true" ]]; }
+settings_closed() { ! settings_open; }
+press 'keystroke "," using command down'
+wait_for "Settings to open" 50 settings_open
+screenshot 5-settings
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close Settings" 50 settings_closed
+
+say_step "Flow 5b: Config persistence (hotkey + theme) across relaunch"
+write_config "hotkey = ctrl+alt+shift+g" "theme = Solarized Light"
 pkill -x Fantasma 2>/dev/null || true
-sleep 1
+wait_for "Fantasma to quit" 50 eval '[[ "$(count_processes)" == "0" ]]'
+mark_log
 open "$APP_PATH"
-sleep 1.5
+wait_for "the float after relaunch" 100 windows_are 1
+wait_until_armed
 cfg_stderr="$E2E_WORK_DIR/show-config.stderr"
 reloaded_cfg="$("$BIN_PATH" +show-config 2>"$cfg_stderr")"
 [[ ! -s "$cfg_stderr" ]] || say_fail "+show-config wrote unexpected stderr: $(cat "$cfg_stderr")"
-grep -q "ctrl+option+space" <<< "$reloaded_cfg" || say_fail "Hotkey did not persist across relaunch"
+grep -q "ctrl+alt+shift+g" <<< "$reloaded_cfg" || say_fail "Hotkey did not persist across relaunch"
 grep -q "Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
+chord_g
+wait_for "the saved hotkey to hide the relaunched float" 50 windows_are 0
 
 # --- Flow 6: Update check menu item ---
 say_step "Flow 6: Check for Updates menu item present"
-"$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to click menu bar item 1 of menu bar 1'
-sleep 0.3
-has_update_item="$("$OSASC" -e 'tell application "System Events" to tell process "Fantasma" to exists menu item "Check for Updates…" of menu 1 of menu bar item 1 of menu bar 1' 2>/dev/null || echo false)"
-"$OSASC" -e 'tell application "System Events" to key code 53' 2>/dev/null || true
+STATUS_ITEM='menu bar item 1 of (value of attribute "AXExtrasMenuBar")'
+system_events "tell process \"Fantasma\" to click $STATUS_ITEM"
+sleep 0.5
+screenshot 6-menu
+has_update_item="$(system_events "tell process \"Fantasma\" to return exists menu item \"Check for Updates…\" of menu 1 of $STATUS_ITEM" || echo false)"
+press 'key code 53'
 [[ "$has_update_item" == "true" ]] || say_fail "Check for Updates… menu item not found"
 
 echo "E2E GUI OK"
