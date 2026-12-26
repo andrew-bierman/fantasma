@@ -21,7 +21,7 @@ final class AppMenusTests: XCTestCase {
             // Shift+= is the same key as =, and capitals are Caps Lock.
             guard character != "+", character == character.lowercased() else { continue }
             let action = AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: character, modifierFlags: .command, isFloat: true
+                charactersIgnoringModifiers: character, modifierFlags: .command
             )
             let zoom = FontZoom.Direction.from(charactersIgnoringModifiers: character, modifierFlags: .command)
             guard action != nil || zoom != nil else { continue }
