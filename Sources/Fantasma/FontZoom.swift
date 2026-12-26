@@ -34,7 +34,7 @@ final class FontZoom {
         /// and rejects `.option`/`.control` or shifted decrease/reset so
         /// unrelated bindings pass through untouched.
         static func from(
-            charactersIgnoringModifiers: String?,
+            characters: String?,
             modifierFlags: NSEvent.ModifierFlags
         ) -> Direction? {
             let flags = modifierFlags
@@ -43,7 +43,7 @@ final class FontZoom {
             guard flags.contains(.command) else { return nil }
             let extra = flags.subtracting(.command)
             guard extra.isEmpty || extra == .shift else { return nil }
-            guard let direction = Direction(matching: charactersIgnoringModifiers) else {
+            guard let direction = Direction(matching: characters) else {
                 return nil
             }
             if extra == .shift, direction != .increase {

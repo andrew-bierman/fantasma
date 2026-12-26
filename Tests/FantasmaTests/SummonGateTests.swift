@@ -175,35 +175,35 @@ final class SummonGateTests: XCTestCase {
         // Caps Lock + uppercase characters still match all float shortcuts.
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "F",
+                characters: "F",
                 modifierFlags: [.command, .capsLock]
             ),
             .toggleFind
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "N",
+                characters: "N",
                 modifierFlags: [.command, .capsLock]
             ),
             .newNormalWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "W",
+                characters: "W",
                 modifierFlags: [.command, .capsLock]
             ),
             .closeWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "Q",
+                characters: "Q",
                 modifierFlags: [.command, .capsLock]
             ),
             .quit
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: ",",
+                characters: ",",
                 modifierFlags: [.command, .capsLock, .function]
             ),
             .openSettings
@@ -212,19 +212,19 @@ final class SummonGateTests: XCTestCase {
         // Extra modifiers (Shift, Option, Control) are rejected.
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "F",
+                characters: "F",
                 modifierFlags: [.command, .shift]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "w",
+                characters: "w",
                 modifierFlags: [.command, .option]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "w",
+                characters: "w",
                 modifierFlags: [.command, .control]
             )
         )

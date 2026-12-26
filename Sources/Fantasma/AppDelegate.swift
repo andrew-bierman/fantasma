@@ -195,14 +195,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// here, not left to the menu bar: the engine binds both and would take them
     /// first.
     nonisolated static func commandShortcutAction(
-        charactersIgnoringModifiers: String?,
+        characters: String?,
         modifierFlags: NSEvent.ModifierFlags
     ) -> CommandShortcutAction? {
         let flags = modifierFlags
             .intersection(.deviceIndependentFlagsMask)
             .subtracting([.function, .capsLock])
         guard flags == .command else { return nil }
-        switch charactersIgnoringModifiers?.lowercased() {
+        switch characters?.lowercased() {
         case "f":
             return .toggleFind
         case "n":
@@ -324,7 +324,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // these allow .shift (for ⌘+) and .numericPad while rejecting
             // other modifiers like Option/Control.
             if let direction = FontZoom.Direction.from(
-                charactersIgnoringModifiers: characters,
+                characters: characters,
                 modifierFlags: event.modifierFlags
             ) {
                 if isFloat {
@@ -336,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             guard let action = Self.commandShortcutAction(
-                charactersIgnoringModifiers: characters,
+                characters: characters,
                 modifierFlags: event.modifierFlags
             ) else {
                 return event
