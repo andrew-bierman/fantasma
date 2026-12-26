@@ -562,14 +562,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let alert = ForegroundActivity.stopAlert(
             question: "Quit Fantasma?", action: "Quit", names: running.map(\.name)
         )
+        // Read before the question takes it. Nil while another app is active.
+        let previousKey = sender.keyWindow
         sender.activate(ignoringOtherApps: true)
         Task {
             let quit = await Self.confirm(alert)
             isAskingToQuit = false
             sender.reply(toApplicationShouldTerminate: quit)
-            if !quit, window?.isVisible == true { show() }
+            if !quit { restoreKeyboard(to: previousKey) }
         }
         return .terminateLater
+    }
+
+    /// Gives the keyboard back after a cancelled quit. The float goes through
+    /// `show()`, which restarts the summon the question interrupted; it is also
+    /// the fallback when no window had the keyboard or that window has closed.
+    private func restoreKeyboard(to previous: NSWindow?) {
+        if let previous, previous !== window, previous.isVisible {
+            previous.makeKeyAndOrderFront(nil)
+        } else if window?.isVisible == true {
+            show()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
