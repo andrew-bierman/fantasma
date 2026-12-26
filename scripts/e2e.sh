@@ -958,6 +958,7 @@ press 'key code 53'
 wait_for "Escape to cancel the quit" 50 windows_are 1
 wait_until_armed
 float_gone() { ! window_named "fantasma-float"; }
+window_named "fantasma-float" || say_fail "The float was not up before Cmd+N"
 press 'key code 45 using command down'
 wait_for "Cmd+N to replace the float" 50 float_gone
 wait_for "Cmd+N to open a tiled window" 50 windows_are 1
