@@ -569,6 +569,29 @@ custom_ended() { ! kill -0 "$custom_pid" 2>/dev/null; }
 if custom_ended; then say_fail "The custom command was not running"; fi
 hide_float
 wait_for "hiding to end the custom command" 100 custom_ended
+
+say_step "Flow 3f: A long command that ends out of sight gives one notice"
+write_config "hotkey = ctrl+alt+shift+j" "notify_after = 2"
+"$BIN_PATH" +reload-config
+notices() { tail -n "+$((LOG_MARK + 1))" "$LOG_PATH" | grep -cE "command finished: Finished after [0-9]+s$" || true; }
+notices_are() { [[ "$(notices)" == "$1" ]]; }
+status_label() { system_events 'tell process "Fantasma" to return value of attribute "AXDescription" of menu bar item 1 of (value of attribute "AXExtrasMenuBar")'; }
+status_label_is() { [[ "$(status_label)" == "$1" ]]; }
+show_float
+wait_for "the plain menu bar ghost" 30 status_label_is "Fantasma"
+mark_log
+start_command "sleep 3"
+"$OSASC" -e 'tell application "Finder" to activate'
+wait_for "focus loss to hide the float" 50 windows_are 0
+notices_are 0 || say_fail "The notice came before the command ended"
+wait_for "the notice" 100 notices_are 1
+wait_for "the menu bar ghost to show its dot" 30 status_label_is "Fantasma, a command finished"
+sleep 1
+screenshot 3f-finished
+notices_are 1 || say_fail "Expected one notice, got $(notices)"
+show_float
+wait_for "a summon to clear the dot" 30 status_label_is "Fantasma"
+hide_float
 write_config "hotkey = ctrl+alt+shift+j"
 "$BIN_PATH" +reload-config
 
