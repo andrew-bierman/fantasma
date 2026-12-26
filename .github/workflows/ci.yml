@@ -9,8 +9,9 @@ on:
 permissions:
   contents: read
 
-# macOS runners bill at 10x minutes — keep to one short job, cache the
-# heavy XCFramework, skip GUI-dependent checks (those run locally).
+# build-test builds the app once and hands the bundle to gui-e2e, which drives
+# it with real keystrokes. Both pin the image release.yml builds on: the GUI
+# job relies on the Accessibility grants baked into it.
 # The group is namespaced to this workflow: a shared `ci-${{ github.ref }}`
 # string let another workflow's run cancel build-test before it started.
 concurrency:
@@ -47,7 +48,7 @@ jobs:
         run: python3 .github/scripts/check-release-drift.py --verify-checksum
 
   build-test:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -91,3 +92,57 @@ jobs:
           FANTASMA_E2E_LIVE: "1"
           TMPDIR: ${{ runner.temp }}
         run: scripts/e2e-live-ipc.sh "$PWD/Fantasma.app"
+
+      # A ZIP made by ditto keeps the signature, symlinks and modes that a
+      # plain artifact upload drops.
+      - name: Pack the app for the GUI job
+        run: ditto -c -k --keepParent Fantasma.app "$RUNNER_TEMP/Fantasma-app.zip"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Fantasma-app
+          path: ${{ runner.temp }}/Fantasma-app.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  gui-e2e:
+    needs: build-test
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Fantasma-app
+          path: ${{ runner.temp }}/app
+
+      - name: Unpack the app
+        run: ditto -x -k "$RUNNER_TEMP/app/Fantasma-app.zip" "$RUNNER_TEMP/app"
+
+      - name: GUI walkthrough
+        env:
+          FANTASMA_APP: ${{ runner.temp }}/app/Fantasma.app
+          FANTASMA_E2E_ARTIFACTS: ${{ runner.temp }}/gui-e2e
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          mkdir -p "$FANTASMA_E2E_ARTIFACTS"
+          scripts/e2e.sh
+
+      - name: Collect log and crash reports
+        if: always()
+        run: |
+          out="$RUNNER_TEMP/gui-e2e"
+          mkdir -p "$out"
+          screencapture -x "$out/final.png" || true
+          cp "$HOME/Library/Logs/fantasma.log" "$out/" 2>/dev/null || true
+          cp "$HOME/Library/Logs/DiagnosticReports/"Fantasma* "$out/" 2>/dev/null || true
+          ls -la "$out"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: gui-e2e
+          path: ${{ runner.temp }}/gui-e2e
+          if-no-files-found: error
+          retention-days: 14
