@@ -1,7 +1,8 @@
 import AppKit
 
 enum MenuBarGhost {
-    static func makeImage() -> NSImage {
+    /// `dot` marks a command that finished in the hidden float.
+    static func makeImage(dot: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
             let ghost = NSBezierPath()
             ghost.windingRule = .evenOdd
@@ -19,6 +20,13 @@ enum MenuBarGhost {
             }
             NSColor.black.setFill()
             ghost.fill()
+            if dot {
+                // A clear ring keeps the dot apart from the ghost in one color.
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: NSRect(x: 9, y: 9, width: 8, height: 8)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
+                NSBezierPath(ovalIn: NSRect(x: 10.5, y: 10.5, width: 5, height: 5)).fill()
+            }
             return true
         }
         image.isTemplate = true

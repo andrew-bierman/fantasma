@@ -77,6 +77,10 @@ private struct SettingsForm: View {
                     Toggle("Show menu-bar icon", isOn: $values.menuBarIcon)
                         .accessibilityIdentifier("settings-show-menu-bar")
                     TextField("Command", text: $values.command, prompt: Text("Default login shell"))
+                    TextField("Notify after (seconds)", text: $values.notifyAfter, prompt: Text("10"))
+                    Text("Tells you when a command this long ends while you are elsewhere. 0 turns it off.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                 }
                 Section("Floater") {
                     TextField("Show or hide shortcut", text: $values.hotkey, prompt: Text("cmd+grave"))

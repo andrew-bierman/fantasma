@@ -24,6 +24,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A command was running when the float was hidden, and the float has not
     /// been shown since.
     private var floatHasUnseenOutput = false
+    /// A long command ended in the hidden float; the menu-bar ghost shows a dot.
+    private var floatHasFinishedCommand = false {
+        didSet { if floatHasFinishedCommand != oldValue { updateStatusIcon() } }
+    }
+    private lazy var finishNotifier = FinishNotifier(
+        center: SystemNoticeCenter { [weak self] id in self?.bringForward(terminal: id) },
+        ringBell: { TerminalSurface.ringBell() }
+    )
     private var normalWindows: [NormalWindowController] = []
     private let pinned: Bool
     private let launchCommandOverride: String?
@@ -456,10 +464,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            button.image = MenuBarGhost.makeImage()
-            button.setAccessibilityLabel("Fantasma")
-        }
         let menu = NSMenu()
         let toggleItem = NSMenuItem(title: "Show/Hide Float", action: #selector(toggleFloatFromMenu(_:)), keyEquivalent: "")
         toggleItem.target = self
@@ -480,6 +484,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quitItem)
         item.menu = menu
         statusItem = item
+        updateStatusIcon()
+    }
+
+    private func updateStatusIcon() {
+        guard let button = statusItem?.button else { return }
+        button.image = MenuBarGhost.makeImage(dot: floatHasFinishedCommand)
+        button.setAccessibilityLabel(floatHasFinishedCommand ? "Fantasma, a command finished" : "Fantasma")
     }
 
     @objc private func toggleFloatFromMenu(_ sender: Any?) {
@@ -964,6 +975,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: commandOverride ?? launchCommandOverride
         )
         trackWorkingDirectory(of: controller.surface)
+        trackFinishedCommands(of: controller.surface)
         // The shell can report its directory before the window becomes key.
         cwdTracker.activate(ObjectIdentifier(controller.surface))
         controller.onClosed = { [weak self] finished in
@@ -1032,6 +1044,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func releaseFloatSurface() {
         guard let surface else { return }
         floatHasUnseenOutput = false
+        floatHasFinishedCommand = false
         findBar?.close()
         findBar = nil
         cwdTracker.remove(ObjectIdentifier(surface))
@@ -1076,6 +1089,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: launchCommandOverride
         )
         trackWorkingDirectory(of: surface)
+        trackFinishedCommands(of: surface)
         surface.onShellExit = { [weak self, weak surface] in
             guard let surface else { return }
             self?.floatShellExited(surface)
@@ -1149,6 +1163,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func trackFinishedCommands(of surface: TerminalSurface) {
+        surface.onCommandFinished = { [weak self, weak surface] exitCode, seconds in
+            guard let self, let surface else { return }
+            self.commandFinished(in: surface, exitCode: exitCode, seconds: seconds)
+        }
+    }
+
+    private func commandFinished(in terminal: TerminalSurface, exitCode: Int?, seconds: Double) {
+        let isFocused = NSApp.isActive && terminal.terminalView.window?.isKeyWindow == true
+        let notice = FinishNotice.decide(
+            exitCode: exitCode, seconds: seconds, notifyAfter: config.notifyAfter, isFocused: isFocused
+        )
+        fantasmaLog("command finished: \(notice?.title ?? "no notice")")
+        guard let notice else { return }
+        if terminal === surface, window?.isVisible != true { floatHasFinishedCommand = true }
+        let folder = terminal.directory.map { ($0 as NSString).lastPathComponent } ?? ""
+        Task { await finishNotifier.send(notice, folder: folder, id: terminal.id) }
+    }
+
+    /// Shows the terminal a clicked notice came from; one that has closed since
+    /// is ignored.
+    func bringForward(terminal id: String) {
+        if surface?.id == id {
+            if window?.isVisible == true { activateAttempt() } else { show() }
+        } else if let controller = normalWindows.first(where: { $0.surface.id == id }) {
+            // Clicking activates the app, which may have summoned the float.
+            if !pinned, window?.isVisible == true { hide() }
+            controller.window.deminiaturize(nil)
+            controller.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     private var preOneShotFrame: NSRect?
 
     @objc private func screenParametersDidChange(_ notification: Notification) {
@@ -1217,6 +1264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.makeKeyAndOrderFront(nil)
         fantasmaLog("show: window presented")
         floatHasUnseenOutput = false
+        floatHasFinishedCommand = false
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   self.summonGeneration == generation,

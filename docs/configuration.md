@@ -42,6 +42,7 @@ explicit `float_*` config values always win over it.
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
 | `shell_integration` | `true` | Starts zsh with directory and prompt reporting: new terminals open where you last were, idle windows show their folder, and ⌘↑ / ⌘↓ jump between prompts. Your own zsh files run as usual. Has no effect with a custom `command` or another shell |
+| `notify_after` | `10` | Seconds a command must run before Fantasma tells you it ended while its terminal was not focused. `0` turns this off. Needs `shell_integration`; macOS asks for permission at the first notice, and the bell is used if you decline. Click the notice to return to that terminal |
 | `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
 ## CLI overrides

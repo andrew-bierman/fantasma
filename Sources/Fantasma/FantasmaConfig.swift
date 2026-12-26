@@ -32,6 +32,8 @@ struct FantasmaConfig: Equatable {
     /// Loads the engine's zsh integration, which reports the directory and
     /// marks prompts. Other shells are left alone.
     var shellIntegration = true
+    /// Seconds a command must run before its end is announced; 0 is never.
+    var notifyAfter = 10
 }
 
 struct ConfigDiagnostic: Equatable {
@@ -147,6 +149,9 @@ enum FantasmaConfigLoader {
         # command = /bin/zsh
         # Set to false to start zsh without Fantasma's directory and prompt reporting
         # shell_integration = true
+        # Notify when a command that ran this many seconds ends while you are
+        # elsewhere (0 turns it off)
+        # notify_after = 10
         """
     }
 
@@ -524,6 +529,7 @@ enum FantasmaConfigLoader {
         "remember_frame",
         "command",
         "shell_integration",
+        "notify_after",
     ]
 
     /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
@@ -557,7 +563,7 @@ enum FantasmaConfigLoader {
         switch key {
         case "font_size":
             return positiveInt(value, minimum: 1) != nil
-        case "padding":
+        case "padding", "notify_after":
             return nonNegativeInt(value) != nil
         case "float_width":
             return positiveInt(value, minimum: minimumFloatWidth) != nil
@@ -849,6 +855,9 @@ enum FantasmaConfigLoader {
         }
         if let integration = bool(values["shell_integration"]) {
             config.shellIntegration = integration
+        }
+        if let seconds = nonNegativeInt(values["notify_after"]) {
+            config.notifyAfter = seconds
         }
         if let command = values["command"]?.trimmingCharacters(in: .whitespaces), !command.isEmpty {
             config.command = command

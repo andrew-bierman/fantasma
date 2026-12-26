@@ -679,6 +679,19 @@ final class FantasmaConfigTests: XCTestCase {
         }
     }
 
+    func testNotifyAfterAcceptsZeroAndRejectsNegatives() {
+        func load(_ value: String) -> FantasmaConfigLoadResult {
+            FantasmaConfigLoader.loadWithDiagnostics(
+                path: writeTemp("notify_after = \(value)"), ghosttyPath: missingPath()
+            )
+        }
+        XCTAssertEqual(load("0").config.notifyAfter, 0)
+        XCTAssertEqual(load("90").config.notifyAfter, 90)
+        let negative = load("-1")
+        XCTAssertEqual(negative.config.notifyAfter, 10)
+        XCTAssertEqual(negative.diagnostics.map(\.kind), [.invalidValue])
+    }
+
     func testOnlyAPlainZshLoadsTheIntegration() {
         func loads(_ enabled: Bool = true, _ command: String? = nil, _ shell: String = "/bin/zsh") -> Bool {
             TerminalSurface.loadsZshIntegration(enabled: enabled, command: command, loginShell: shell)

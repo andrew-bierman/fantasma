@@ -16,6 +16,8 @@ final class TerminalSurface: NSObject {
     /// Font zoom state for this surface (⌘=/⌘+/⌘−/⌘0); 0 is the config
     /// default the surface booted with.
     let fontZoom: FontZoom
+    /// Names this terminal in a notification.
+    let id = UUID().uuidString
     private(set) var shellHasExited = false
     private var activity: ForegroundActivity
     /// Last directory the shell reported (OSC 7).
@@ -31,6 +33,8 @@ final class TerminalSurface: NSObject {
     /// the shared LastWorkingDirectory tracker so later summons and new
     /// windows can spawn where this surface last was.
     var onWorkingDirectoryChange: ((String) -> Void)?
+    /// Exit code (nil when unknown) and run time in seconds.
+    var onCommandFinished: ((Int?, Double) -> Void)?
 
     /// The `link_url` gate, captured at surface creation like the other
     /// engine-side settings: false keeps links rendered (that lives in the
@@ -155,6 +159,7 @@ final class TerminalSurface: NSObject {
         shellHasExited = true
         onShellExit = nil
         onWorkingDirectoryChange = nil
+        onCommandFinished = nil
         if showingLinkCursor {
             NSCursor.arrow.set()
             showingLinkCursor = false
@@ -264,11 +269,22 @@ extension TerminalSurface: TerminalSurfaceCloseDelegate {
 extension TerminalSurface: TerminalSurfaceBellDelegate {
     func terminalDidRingBell() {
         guard !isTearingDown else { return }
+        Self.ringBell()
+    }
+
+    static func ringBell() {
         NSSound.beep()
         // Dock attention is only meaningful when the user is somewhere
         // else; bouncing while Fantasma is frontmost is just noise.
         guard !NSApp.isActive else { return }
         NSApp.requestUserAttention(.informationalRequest)
+    }
+}
+
+extension TerminalSurface: TerminalSurfaceCommandFinishedDelegate {
+    func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
+        guard !isTearingDown else { return }
+        onCommandFinished?(exitCode, Double(durationNanos) / 1_000_000_000)
     }
 }
 
