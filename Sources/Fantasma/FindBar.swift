@@ -86,6 +86,7 @@ final class FindBarController: NSObject {
         panel.layer?.masksToBounds = true
 
         field.placeholderString = "Find"
+        field.setAccessibilityLabel("Find in terminal")
         field.focusRingType = .none
         field.isBordered = false
         field.isBezeled = false
