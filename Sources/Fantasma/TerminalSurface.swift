@@ -54,6 +54,9 @@ final class TerminalSurface: NSObject {
             theme: theme,
             terminalConfiguration: TerminalConfiguration { builder in
                 builder.withCursorStyle(.block)
+                // The engine returns to this size on ⌘0 and on every config
+                // update, theme changes included; without it, it uses 14.
+                builder.withFontSize(Float(config.fontSize))
                 builder.withWindowPaddingX(config.padding)
                 builder.withWindowPaddingY(config.padding)
                 if let family = config.fontFamily {
