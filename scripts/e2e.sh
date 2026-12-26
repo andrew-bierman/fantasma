@@ -400,6 +400,8 @@ wait_until_armed
 say_step "Flow 2d: Reopening the app toggles, focus loss and Cmd+W hide"
 open "$APP_PATH"
 wait_for "reopen to hide the float" 50 windows_are 0
+# A second launch within 200 ms counts as the launcher firing twice.
+sleep 0.5
 mark_log
 open "$APP_PATH"
 wait_for "reopen to show the float" 50 windows_are 1
@@ -429,11 +431,11 @@ screenshot 3-directory
 # --- Flow 4: Tiled windows, Find bar, font zoom ---
 say_step "Flow 4a: Tiled windows open in the last directory"
 "$BIN_PATH" +new-window
+sleep 1
 wait_for "a tiled window to replace the float" 50 windows_are 1
 OTHER_DIR="$E2E_WORK_DIR/other"
 mkdir -p "$OTHER_DIR"
 OTHER_DIR="$(cd "$OTHER_DIR" && pwd -P)"
-sleep 1
 expect "directory of the first window" "$(shell_output pwd)" "$SUB_DIR"
 expect "cd in the first window" "$(shell_output "$(report_directory "$OTHER_DIR")")" "$OTHER_DIR"
 "$BIN_PATH" +new-window
@@ -487,6 +489,7 @@ say_step "Flow 5b: Config persistence (hotkey + theme) across relaunch"
 write_config "hotkey = ctrl+alt+shift+g" "theme = Solarized Light"
 pkill -x Fantasma 2>/dev/null || true
 wait_for "Fantasma to quit" 50 eval '[[ "$(count_processes)" == "0" ]]'
+sleep 1
 mark_log
 open "$APP_PATH"
 wait_for "the float after relaunch" 100 windows_are 1
