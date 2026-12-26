@@ -184,7 +184,9 @@ immutable.
 
 The release drift check compares the newest tag with the latest release, so CI
 turns red when the newest tag stays more than one patch ahead of a release that
-is over seven days old. Publishing a release from the newest tag clears it. See the
+is over seven days old. Publishing a release from the newest tag clears it.
+While `ci` is red on `main`, merges are not tagged: publish, then rerun `ci` and
+`version` there. A tag older than the latest release cannot be published. See the
 [signing, notarization, and release dry-run checklist](release-dry-run.md)
 when preparing a candidate.
 

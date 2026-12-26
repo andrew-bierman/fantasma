@@ -24,6 +24,10 @@ git merge-base --is-ancestor HEAD origin/main \
 if gh release view "v$VERSION" >/dev/null 2>&1; then
   fail "release v$VERSION already exists"
 fi
+# Installs and updates follow the latest release, so an older tag must not take that place.
+LATEST="$(gh release view --json tagName --jq .tagName)" || fail "could not read the latest release"
+[ "$(printf '%s\n' "$LATEST" "v$VERSION" | sort -V | tail -n 1)" = "v$VERSION" ] \
+  || fail "v$VERSION is older than the latest release $LATEST"
 
 if [ -f "$ROOT/Fantasma.app/Contents/Info.plist" ]; then
   PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \

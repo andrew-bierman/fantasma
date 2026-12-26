@@ -54,8 +54,12 @@ jobs:
           fi
           version="$(tr -d '[:space:]' < VERSION)"
           [ "v$version" = "$TAG" ] && [ "$version" != 0.0.0 ] || fail "VERSION at $TAG reads $version"
-          if [ "$PUBLISH" = true ] && gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            fail "Release $TAG already exists"
+          if [ "$PUBLISH" = true ]; then
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 && fail "Release $TAG already exists"
+            # Installs and updates follow the latest release, so an older tag must not take that place.
+            latest="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
+            [ "$(printf '%s\n' "$latest" "$TAG" | sort -V | tail -n 1)" = "$TAG" ] ||
+              fail "$TAG is older than the latest release $latest"
           fi
 
       - name: Test and build
