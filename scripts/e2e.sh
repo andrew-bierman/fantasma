@@ -13,7 +13,7 @@
 #   --install-live      Also test live README install.sh into an isolated HOME
 #                       and verify `~/.local/bin/fantasma` + `brew` cask info.
 #   --release-integrity Also verify latest GitHub release assets (.zip + .sha256)
-#                       and VERSION drift against the latest release tag.
+#                       and drift of the newest tag from the latest release.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -141,7 +141,7 @@ verify_live_install() {
 # Flow 7 (release integrity): Latest GitHub release assets + checksum
 # ---------------------------------------------------------------------------
 verify_release_integrity() {
-  say_step "Flow 7: Release asset integrity & VERSION drift"
+  say_step "Flow 7: Release asset integrity & version drift"
   command -v gh >/dev/null 2>&1 || say_fail "gh CLI required for --release-integrity"
   local latest_tag version zip_name sha_name rel_dir
   latest_tag="$(gh release view -R andrew-bierman/fantasma --json tagName -q .tagName)"
@@ -154,7 +154,7 @@ verify_release_integrity() {
   gh release download "$latest_tag" -R andrew-bierman/fantasma -p "$zip_name" -p "$sha_name" -D "$rel_dir"
   (cd "$rel_dir" && shasum -a 256 -c "$sha_name") || say_fail "Release checksum verification failed"
   rm -rf "$rel_dir"
-  python3 "$ROOT/.github/scripts/check-release-drift.py" || say_fail "Release VERSION drift check failed"
+  python3 "$ROOT/.github/scripts/check-release-drift.py" || say_fail "Release version drift check failed"
 }
 
 verify_bundle_and_cli

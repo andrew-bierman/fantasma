@@ -60,14 +60,16 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
 
 ## Prepare and verify a candidate
 
-1. Fetch `main` and tags. Record the full SHA of `origin/main`, the `VERSION`
-   at that SHA, and the matching macOS CI run. Confirm the installer
+1. Fetch `main` and tags. Pick the version tag to release (normally the newest,
+   `git tag --sort=-v:refname | head -1`). Record the tag, the full SHA of the
+   `main` commit it was made from (`git rev-parse vX.Y.Z^`), and the matching
+   macOS CI run. Confirm the installer
    regression, Swift build and tests, and app bundle assembly passed. The
    installer regression also runs offline from the candidate checkout with
    `python3 .github/scripts/test-release-install.py`. Set `TMPDIR` to an
    SSD-backed scratch directory when needed.
-2. In **Actions → macOS release → Run workflow**, select `main` and leave
-   `publish` unchecked. The job uses the `macos-notarization` environment
+2. In **Actions → macOS release → Run workflow**, select `main`, enter the
+   `tag`, and leave `publish` unchecked. The job uses the `macos-notarization` environment
    and its Developer ID and Apple notarization credentials. Andrew or the
    environment owner handles any required approval or credential repair.
    Confirm the run's full SHA matches the candidate and that the
@@ -171,8 +173,18 @@ GUI receipts from a real Mac before closing macOS-only validation issues.
 
 ## Version policy and signing secrets
 
-Every PR that changes code must bump `VERSION` — a GitHub Action enforces it.
-Releases are cut only from `main`, and tags are immutable. See the
+Nobody edits a version number. A merge to `main` tags the next one (`vX.Y.Z`)
+once `ci` passes on that commit, using
+[`version.yml`](https://github.com/andrew-bierman/.github#versionyml). `VERSION`
+reads `0.0.0` on `main`, which marks a development build; the tag points at a
+child of the merged commit where it holds the number. To choose the next number
+yourself, raise `start` in [`.github/version.json`](../.github/version.json).
+A new tag publishes nothing: releases are cut by hand from a tag, and tags are
+immutable.
+
+The release drift check compares the newest tag with the latest release, so CI
+turns red when the newest tag stays more than one patch ahead of a release that
+is over seven days old. Publishing a release from the newest tag clears it. See the
 [signing, notarization, and release dry-run checklist](release-dry-run.md)
 when preparing a candidate.
 
@@ -189,27 +201,21 @@ to the `main` branch.
 
 ## Publish the GitHub release
 
-Andrew or the authorized release owner owns the live dispatch. The
-`v0.4.19` tag and its assets are already published. Any new release needs a
-merged commit with an unused `VERSION`.
+Andrew or the authorized release owner owns the live dispatch. Any new release
+needs a version tag with no GitHub release yet.
 
-1. Coordinate a stable `main` through dispatch. Set `version` to the prepared
-   candidate's `VERSION`. Fetch `main` and check that
-   `git ls-remote origin refs/heads/main` returns the prepared SHA. Check
-   `git ls-remote --tags origin "refs/tags/v$version"` and confirm it succeeds
-   with empty output for the intended version. Also check GitHub Releases
-   for the intended tag. If `main` advanced, including by merging this
-   guide, bind the record to the new SHA and repeat CI and `publish=false`
-   verification before publishing. Hold publication if a required check fails.
-2. Run **Actions → macOS release → Run workflow** with branch `main` and
-   `publish` checked. The CLI equivalent is
-   `gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f publish=true`.
-   This dispatch rebuilds from the selected main SHA. Expect tag
-   `v<VERSION>` and assets `Fantasma-<VERSION>-arm64.zip` and
-   `Fantasma-<VERSION>-arm64.zip.sha256`.
+1. Set `version` to the prepared candidate's version. Check that
+   `git ls-remote --tags origin "refs/tags/v$version"` returns the tag, and that
+   GitHub Releases has nothing for it. Record the tag's commit and the `main`
+   commit it was made from. Hold publication if a required check failed there.
+2. Run **Actions → macOS release → Run workflow** with branch `main`, the `tag`,
+   and `publish` checked. The CLI equivalent is
+   `gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f tag=v$version -f publish=true`.
+   This dispatch rebuilds from the tag. Expect release `v<version>` with assets
+   `Fantasma-<version>-arm64.zip` and `Fantasma-<version>-arm64.zip.sha256`.
 3. After success, fetch tags and compare
-   `git rev-parse "v$version^{commit}"` with the approved full SHA and the
-   publish run's SHA. Download the ZIP from the new release and compare its
+   `git rev-parse "v$version^{commit}"` with the tag commit recorded in
+   step 1. Download the ZIP from the new release and compare its
    SHA-256 with the sidecar, the GitHub release asset digest, and the inner ZIP from
    the **publishing** run. Signing and packaging can produce different
    bytes on the earlier dry run. Repeat the extracted-app checks and a
