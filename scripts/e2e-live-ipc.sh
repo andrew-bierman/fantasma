@@ -5,7 +5,8 @@
 #
 # Launches the app's executable in an isolated temporary home and drives it with
 # the real CLI. It opens windows and takes focus, so it only runs with
-# FANTASMA_E2E_LIVE=1. It kills only the processes it started.
+# FANTASMA_E2E_LIVE=1. It kills only the processes it started. It also stages the
+# latest published release through the updater, which needs the Swift toolchain.
 set -euo pipefail
 
 if [[ "${FANTASMA_E2E_LIVE:-}" != "1" ]]; then
@@ -132,6 +133,13 @@ launch_app() {
   done
   say_fail "App did not answer IPC after $attempt attempts. Last stderr: $ERR"
 }
+
+say_step "Updater: the latest published release passes every check"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+run_bounded 600 env FANTASMA_E2E_LIVE=1 swift test --package-path "$ROOT" \
+  --filter 'UpdateInstallerTests/testLatestPublishedReleaseStages'
+[[ "$RC" -eq 0 ]] || say_fail "Staging the latest release failed: $OUT $ERR"
+grep -q "testLatestPublishedReleaseStages.* passed" <<< "$OUT$ERR" || say_fail "The staging test did not run: $OUT $ERR"
 
 mkdir -p "${CONFIG%/*}"
 # No global hotkey: it could collide with the session's own.

@@ -90,6 +90,7 @@ jobs:
       - name: Live IPC E2E
         env:
           FANTASMA_E2E_LIVE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
           TMPDIR: ${{ runner.temp }}
         run: scripts/e2e-live-ipc.sh "$PWD/Fantasma.app"
 
