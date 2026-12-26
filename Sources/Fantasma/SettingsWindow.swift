@@ -6,7 +6,7 @@ import SwiftUI
 func makeSettingsWindow(onSave: @escaping () -> String?) -> NSWindow {
     let loaded = FantasmaConfigLoader.loadWithStatus()
     let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 470, height: 480),
+        contentRect: NSRect(x: 0, y: 0, width: 470, height: 560),
         styleMask: [.titled, .closable],
         backing: .buffered,
         defer: false
@@ -21,6 +21,13 @@ func makeSettingsWindow(onSave: @escaping () -> String?) -> NSWindow {
     return window
 }
 
+@MainActor
+private func fixedPitchFontFamilies() -> [String] {
+    let names = NSFontManager.shared.availableFontNames(with: .fixedPitchFontMask) ?? []
+    let families = Set(names.compactMap { NSFont(name: $0, size: 12)?.familyName })
+    return families.filter { !$0.hasPrefix(".") }.sorted()
+}
+
 private struct SettingsForm: View {
     private let readable: Bool
     private let onSave: () -> String?
@@ -30,6 +37,7 @@ private struct SettingsForm: View {
     @State private var needsReload = false
     @State private var values: SettingsValues
     @State private var error: String?
+    private let fontFamilies = fixedPitchFontFamilies()
 
     init(config: FantasmaConfig, readable: Bool, onSave: @escaping () -> String?) {
         let initial = SettingsValues(config)
@@ -44,6 +52,27 @@ private struct SettingsForm: View {
     var body: some View {
         VStack(spacing: 0) {
             Form {
+                Section("Appearance") {
+                    if values.usesThemePair {
+                        ThemePicker(label: "Light theme", identifier: "settings-theme-light", name: $values.themeLight)
+                        ThemePicker(label: "Dark theme", identifier: "settings-theme-dark", name: $values.themeDark)
+                    } else {
+                        ThemePicker(label: "Theme", identifier: "settings-theme", name: $values.theme)
+                    }
+                    Toggle("Different themes for light and dark", isOn: $values.usesThemePair)
+                        .accessibilityIdentifier("settings-theme-pair")
+                    TextField("Font size (pt)", text: $values.fontSize, prompt: Text("13"))
+                    Picker("Font", selection: $values.fontFamily) {
+                        Text("Default").tag("")
+                        if !values.fontFamily.isEmpty, !fontFamilies.contains(values.fontFamily) {
+                            Text("\(values.fontFamily) (not installed)").tag(values.fontFamily)
+                        }
+                        ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
+                    }
+                    Text("Themes apply to open terminals. Tiled windows that are already open keep their font.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
                 Section("Desktop") {
                     Toggle("Show menu-bar icon", isOn: $values.menuBarIcon)
                         .accessibilityIdentifier("settings-show-menu-bar")
@@ -82,9 +111,8 @@ private struct SettingsForm: View {
             }
             .padding()
         }
-        .frame(width: 470, height: 480)
+        .frame(width: 470, height: 560)
     }
-
 
     private func revealConfig() {
         do {

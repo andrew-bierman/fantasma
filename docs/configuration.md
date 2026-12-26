@@ -8,7 +8,9 @@ diagnostics on `fantasma +show-config`.
 Open **Settings…** from the menu-bar ghost, press **⌘,**, or run
 `fantasma +settings` while Fantasma is running. **Save** writes the settings
 you changed to `fantasma.conf` and applies the changes that support live
-reload. Floater size and placement changes apply on relaunch. **Show Config
+reload. **Appearance** has a searchable theme list with each theme's colors, an
+optional separate theme for light and dark, and the font. Floater size and
+placement changes apply on relaunch. **Show Config
 in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config

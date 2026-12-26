@@ -10,6 +10,14 @@ struct SettingsValues: Equatable {
     var x: String
     var y: String
     var command: String
+    var theme: String
+    /// With no pair in the config, both sides start as `theme`.
+    var themeLight: String
+    var themeDark: String
+    var usesThemePair: Bool
+    var fontSize: String
+    /// Empty means the engine's own font.
+    var fontFamily: String
 
     init(_ config: FantasmaConfig) {
         menuBarIcon = config.menuBarIcon
@@ -21,6 +29,12 @@ struct SettingsValues: Equatable {
         x = config.floatX.map(String.init) ?? ""
         y = config.floatY.map(String.init) ?? ""
         command = config.command ?? ""
+        theme = config.theme
+        themeLight = config.themeLight ?? config.theme
+        themeDark = config.themeDark ?? config.theme
+        usesThemePair = config.themeLight != nil || config.themeDark != nil
+        fontSize = String(config.fontSize)
+        fontFamily = config.fontFamily ?? ""
     }
 
     func changes(from original: Self) throws -> [String: String] {
@@ -51,6 +65,10 @@ struct SettingsValues: Equatable {
             )
         }
 
+        if fontSize != original.fontSize {
+            try Self.validateNumber(fontSize, label: "Font size", minimum: 1)
+        }
+
         var result: [String: String] = [:]
         for (key, new, old) in [
             ("menu_bar_icon", String(menuBarIcon), String(original.menuBarIcon)),
@@ -62,6 +80,11 @@ struct SettingsValues: Equatable {
             ("float_x", x, original.x),
             ("float_y", y, original.y),
             ("command", command, original.command),
+            ("theme", theme, original.theme),
+            ("theme_light", usesThemePair ? themeLight : "", original.usesThemePair ? original.themeLight : ""),
+            ("theme_dark", usesThemePair ? themeDark : "", original.usesThemePair ? original.themeDark : ""),
+            ("font_size", fontSize, original.fontSize),
+            ("font_family", fontFamily, original.fontFamily),
         ] {
             let sanitizedNew = Self.sanitize(new)
             let sanitizedOld = Self.sanitize(old)

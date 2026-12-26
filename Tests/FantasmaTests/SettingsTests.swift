@@ -95,6 +95,50 @@ final class SettingsTests: XCTestCase {
         ])
     }
 
+    func testAppearanceWritesOnlyEditedKeys() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        edited.theme = "Nord"
+        XCTAssertEqual(try edited.changes(from: original), ["theme": "Nord"])
+
+        edited = original
+        edited.fontSize = "15"
+        edited.fontFamily = "Menlo"
+        XCTAssertEqual(try edited.changes(from: original), ["font_size": "15", "font_family": "Menlo"])
+
+        for size in ["0", "-3", "12.5", "big"] {
+            edited.fontSize = size
+            XCTAssertThrowsError(try edited.changes(from: original), size)
+        }
+    }
+
+    func testTurningThePairOnSavesBothSidesAndOffClearsBoth() throws {
+        let single = SettingsValues(FantasmaConfig(theme: "Nord"))
+        XCTAssertFalse(single.usesThemePair)
+        var pair = single
+        pair.usesThemePair = true
+        XCTAssertEqual(try pair.changes(from: single), ["theme_light": "Nord", "theme_dark": "Nord"])
+
+        // A side the config leaves out shows the base theme and is not written.
+        let half = SettingsValues(FantasmaConfig(theme: "Nord", themeLight: "Nord Light"))
+        XCTAssertTrue(half.usesThemePair)
+        XCTAssertEqual(half.themeDark, "Nord")
+        var edited = half
+        edited.themeLight = "Rose Pine Dawn"
+        XCTAssertEqual(try edited.changes(from: half), ["theme_light": "Rose Pine Dawn"])
+
+        edited = half
+        edited.usesThemePair = false
+        XCTAssertEqual(try edited.changes(from: half), ["theme_light": "", "theme_dark": ""])
+    }
+
+    func testAnUnknownThemeSurvivesAnUnrelatedSave() throws {
+        let original = SettingsValues(FantasmaConfig(theme: "solarized  light"))
+        var edited = original
+        edited.menuBarIcon = false
+        XCTAssertEqual(try edited.changes(from: original), ["menu_bar_icon": "false"])
+    }
+
     func testNewlineSanitizationPreventsConfigDirectiveInjection() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
