@@ -118,7 +118,7 @@ curl -fsSL https://raw.githubusercontent.com/andrew-bierman/fantasma/main/instal
    responds to a simple shell command. Record the installed path, version,
    Mac model, macOS version, and result. Use the Bash session from runbook
    setup at the candidate SHA, with `app` set to the recorded absolute
-   installed path. Capture `SMOKE OK` or the failing step and finish the
+   installed path. Capture `E2E GUI OK` or the failing step and finish the
    runbook's manual checks before starting step 5. Keep the backup and
    restore config and state after step 5.
 5. Start with the installed candidate's floater visible and focused. If
