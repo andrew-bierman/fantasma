@@ -34,6 +34,18 @@ final class ForegroundActivityTests: XCTestCase {
         XCTAssertFalse(activity.sample(pid: nil, name: nil).isRunningCommand)
     }
 
+    func testTheFirstPromptNamesTheShellWhateverItIsCalled() {
+        var activity = activity()
+        activity.promptShown(pid: nil)
+        XCTAssertNil(activity.shellPid)
+        activity.promptShown(pid: 10)
+        XCTAssertFalse(activity.sample(pid: 10, name: "fish").isRunningCommand)
+        XCTAssertTrue(activity.sample(pid: 20, name: "sh").isRunningCommand)
+        // A prompt inside a nested shell doesn't replace it.
+        activity.promptShown(pid: 20)
+        XCTAssertEqual(activity.shellPid, 10)
+    }
+
     func testVersionedShellBinaryIsTheShell() {
         var activity = activity()
         XCTAssertFalse(activity.sample(pid: 10, name: "zsh-5.9").isRunningCommand)
