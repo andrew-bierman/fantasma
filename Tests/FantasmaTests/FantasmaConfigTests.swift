@@ -303,7 +303,7 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertTrue(result.primaryReadable)
         XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
         XCTAssertEqual(result.config.theme, "Dracula")
-        XCTAssertEqual(result.config.themeLight, "Solarized Light")
+        XCTAssertEqual(result.config.themeLight, "iTerm2 Solarized Light")
         XCTAssertEqual(result.config.themeDark, "Dracula")
         XCTAssertEqual(result.config.fontSize, 13)
         XCTAssertEqual(result.config.fontFamily, "Menlo")

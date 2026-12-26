@@ -4,8 +4,6 @@ import GhosttyTheme
 
 @MainActor
 final class TerminalSurface: NSObject {
-    /// Theme construction hits the 485-entry catalog; memoize per name so
-    /// repeated summons with clear-on-open don't re-scan it.
     private static var themeCache: [String: TerminalTheme] = [:]
 
     let terminalView: TerminalView
@@ -142,29 +140,12 @@ final class TerminalSurface: NSObject {
         terminalView.controller = nil
     }
 
-    /// Resolves a theme by catalog name. Upstream note: the catalog registry
-    /// is empty at runtime in libghostty-spm 1.6.20261003, so the named lookup
-    /// only works once upstream fixes it; Dracula (our default) resolves via its
-    /// generated static directly.
-    private static func resolvedTheme(named name: String) -> TerminalTheme {
-        if let fromCatalog = GhosttyThemeCatalog.theme(named: name)?.toTerminalTheme() {
-            return fromCatalog
-        }
-        switch name.lowercased() {
-        case "dracula":
-            return GhosttyThemeDefinition.dracula.toTerminalTheme()
-        default:
-            return .default
-        }
-    }
-
-    /// Memoized resolvedTheme: theme construction scans the catalog, so
-    /// repeated summons (and appearance swaps) reuse one build per name.
+    /// Repeated summons and appearance swaps reuse one build per name.
     private static func cachedTheme(named name: String) -> TerminalTheme {
         if let cached = themeCache[name] {
             return cached
         }
-        let built = resolvedTheme(named: name)
+        let built = ThemeCatalog.bundled.resolve(name).toTerminalTheme()
         themeCache[name] = built
         return built
     }

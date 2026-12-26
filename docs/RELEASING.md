@@ -32,9 +32,7 @@ Use macOS 14 or later.
   "$installed_app/Contents/MacOS/Fantasma" +show-config
   ```
 
-  Note: `+list-themes` exits `0` with empty output under the current
-  `libghostty-spm` pin because the theme catalog registry is empty at runtime
-  ([Engine limits](configuration.md#known-engine-limits)).
+  `+list-themes` prints more than 400 names.
   [Latest release](https://github.com/andrew-bierman/fantasma/releases/latest)
 - **Root installer.** `install.sh` fetches the latest GitHub release's signed
   ZIP and its matching `.zip.sha256` sidecar (published together since

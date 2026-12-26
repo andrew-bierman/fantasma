@@ -207,6 +207,32 @@ final class ProcessE2ETests: XCTestCase {
         }
     }
 
+    func testListThemesPrintsTheCatalog() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let result = try runCLI(["+list-themes"], home: home)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertEqual(result.stderr, "")
+        let names = result.stdout.split(separator: "\n").map(String.init)
+        XCTAssertTrue(names.contains("Dracula"))
+        XCTAssertTrue(names.contains("Catppuccin Mocha"))
+        XCTAssertEqual(names, names.sorted())
+    }
+
+    func testShowConfigSuggestsNamesForAnUnknownTheme() throws {
+        let home = try makeHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        _ = try writeConfig("font_size = 14\ntheme = Solarized Light\n", home: home)
+        let result = try runCLI(["+show-config"], home: home)
+        XCTAssertEqual(result.status, 0)
+        XCTAssertTrue(result.stdout.contains("theme = Solarized Light"), "the file's own value must stay visible")
+        XCTAssertTrue(result.stderr.contains("fantasma.conf:2: warning:"), result.stderr)
+        XCTAssertTrue(result.stderr.contains("using Dracula"), result.stderr)
+        XCTAssertTrue(result.stderr.contains("iTerm2 Solarized Light"), result.stderr)
+    }
+
     func testShowConfigReadsIsolatedHomeAndSeparatesDiagnostics() throws {
         let home = try makeHome()
         defer { try? FileManager.default.removeItem(at: home) }

@@ -124,7 +124,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(raw.contains("\nremember_frame = false"))
 
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
-        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertEqual(result.diagnostics.map(\.kind), [.unknownTheme])
         XCTAssertTrue(result.config.menuBarIcon)
         XCTAssertTrue(result.config.clearOnOpen)
         XCTAssertTrue(result.config.rememberFrame)

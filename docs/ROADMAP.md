@@ -68,7 +68,7 @@ CI via [PR #67](https://github.com/andrew-bierman/fantasma/pull/67):
 ## Later work
 
 - Replace unauthenticated `DistributedNotificationCenter` CLI IPC with a peer-authenticated local Unix socket/XPC transport ([Issue #89](https://github.com/andrew-bierman/fantasma/issues/89)).
-- Revisit numbered link hints and arbitrary named themes when the pinned Ghostty engine exposes the required APIs ([Engine limits](configuration.md#known-engine-limits)).
+- Revisit numbered link hints when the pinned Ghostty engine exposes the required API ([Engine limits](configuration.md#known-engine-limits)).
 
 ## PR triage ledger
 

@@ -1,7 +1,6 @@
 import AppKit
 import Foundation
 import GhosttyTerminal
-import GhosttyTheme
 
 /// The binary doubles as a CLI (mirroring Ghostty's `+action` convention):
 /// `fantasma +new-window`, `+toggle-float`, `+show-config`, `+list-themes`,
@@ -704,8 +703,8 @@ enum FantasmaCLI {
     }
 
     private static func printThemes(stdout: (String) -> Void) {
-        for definition in GhosttyThemeCatalog.search("").sorted(by: { $0.name < $1.name }) {
-            stdout(definition.name)
+        for theme in ThemeCatalog.bundled.themes {
+            stdout(theme.name)
         }
     }
 }

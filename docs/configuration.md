@@ -24,7 +24,7 @@ explicit `float_*` config values always win over it.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `theme` | `Dracula` | Theme name; unknown names fall back to the engine default |
+| `theme` | `Dracula` | Theme name, as printed by `fantasma +list-themes`. Case and extra spaces don't matter. An unknown name shows Dracula, and `+show-config` suggests close names |
 | `theme_light` / `theme_dark` | *(unset)* | Per-appearance theme names; unset sides fall back to `theme`. Follows system appearance live |
 | `font_size` | `13` | Terminal font size (integer ≥ 1) |
 | `font_family` | *(engine default)* | Monospace family name |
@@ -55,6 +55,4 @@ explicit `float_*` config values always win over it.
 ## Known engine limits
 
 Engine-limited in the current `libghostty-spm` pin (`1.6.20261003`): numbered
-link hints (no API to enumerate on-screen links), and the theme catalog
-registry is empty at runtime — only built-in theme statics resolve (e.g.
-`Dracula`); arbitrary names fall back to the engine default.
+link hints (no API to enumerate on-screen links).

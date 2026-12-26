@@ -94,8 +94,11 @@ verify_bundle_and_cli() {
   [[ "$version_out" == "fantasma $expected_version" ]] || \
     say_fail "--version output ($version_out) != fantasma $expected_version"
 
-  # GhosttyThemeCatalog is empty at runtime in libghostty-spm 1.6.20261003; verify exit 0.
-  "$BIN_PATH" +list-themes >/dev/null
+  local themes theme
+  themes="$("$BIN_PATH" +list-themes)"
+  for theme in "Dracula" "Catppuccin Mocha" "Nord"; do
+    grep -Fxq "$theme" <<< "$themes" || say_fail "+list-themes is missing $theme"
+  done
 
   config_out="$("$BIN_PATH" +show-config 2>/dev/null)"
   grep -q "^theme = " <<< "$config_out" || say_fail "+show-config missing theme"
@@ -486,7 +489,7 @@ press 'keystroke "w" using command down'
 wait_for "Cmd+W to close Settings" 50 settings_closed
 
 say_step "Flow 5b: Config persistence (hotkey + theme) across relaunch"
-write_config "hotkey = ctrl+alt+shift+g" "theme = Solarized Light"
+write_config "hotkey = ctrl+alt+shift+g" "theme = iTerm2 Solarized Light"
 pkill -x Fantasma 2>/dev/null || true
 wait_for "Fantasma to quit" 50 eval '[[ "$(count_processes)" == "0" ]]'
 sleep 1
@@ -498,7 +501,7 @@ cfg_stderr="$E2E_WORK_DIR/show-config.stderr"
 reloaded_cfg="$("$BIN_PATH" +show-config 2>"$cfg_stderr")"
 [[ ! -s "$cfg_stderr" ]] || say_fail "+show-config wrote unexpected stderr: $(cat "$cfg_stderr")"
 grep -q "ctrl+alt+shift+g" <<< "$reloaded_cfg" || say_fail "Hotkey did not persist across relaunch"
-grep -q "Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
+grep -q "iTerm2 Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
 chord_g
 wait_for "the saved hotkey to hide the relaunched float" 50 windows_are 0
 
