@@ -719,6 +719,11 @@ wait_for "the question again" 50 sheet_open
 press_return
 wait_for "Close to close the window" 50 windows_are 1
 expect "typing after closing a busy window" "$(shell_output 'echo still')" "still"
+press 'keystroke "n" using command down'
+wait_for "Cmd+N in a tiled window to open another" 50 windows_are 2
+sleep 1
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close the idle window" 50 windows_are 1
 
 # --- Flow 5: Settings & config persistence across relaunch ---
 say_step "Flow 5a: Pick a theme in Settings with the pointer"

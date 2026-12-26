@@ -175,11 +175,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Matches plain Cmd shortcuts while ignoring `.function` and `.capsLock`
     /// flags and case-folding `charactersIgnoringModifiers` so shortcuts keep
-    /// working with Caps Lock active.
+    /// working with Caps Lock active. Cmd+N and Cmd+Q are matched here, not left
+    /// to the menu bar: the engine binds both and would take them first.
     nonisolated static func commandShortcutAction(
         charactersIgnoringModifiers: String?,
-        modifierFlags: NSEvent.ModifierFlags,
-        isFloat: Bool
+        modifierFlags: NSEvent.ModifierFlags
     ) -> CommandShortcutAction? {
         let flags = modifierFlags
             .intersection(.deviceIndependentFlagsMask)
@@ -189,13 +189,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "f":
             return .toggleFind
         case "n":
-            return isFloat ? .newNormalWindow : nil
+            return .newNormalWindow
         case "w":
             return .closeWindow
         case ",":
             return .openSettings
         case "q":
-            return isFloat ? .quit : nil
+            return .quit
         default:
             return nil
         }
@@ -314,8 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             guard let action = Self.commandShortcutAction(
                 charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                modifierFlags: event.modifierFlags,
-                isFloat: isFloat
+                modifierFlags: event.modifierFlags
             ) else {
                 return event
             }
