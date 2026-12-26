@@ -742,6 +742,26 @@ def test_extras(repo_root: Path) -> None:
     assert "/ hello \\" in proc.stdout, f"fantasmasay top line malformed:\n{proc.stdout}"
     assert "\\ world /" in proc.stdout, f"fantasmasay bottom line malformed:\n{proc.stdout}"
 
+    # A trailing newline in the message must not add an empty bubble line, whether the
+    # text arrives as an argument or on stdin.
+    for label, kwargs in (
+        ("argument", {"args": ["a\nb\n"], "input": None}),
+        ("stdin", {"args": [], "input": "a\nb\n"}),
+    ):
+        proc = subprocess.run(
+            ["bash", str(fantasmasay), *kwargs["args"]],
+            input=kwargs["input"],
+            stdin=None if kwargs["input"] is not None else subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        output = proc.stdout.splitlines()
+        bubble = output[1 : next(i for i, line in enumerate(output) if line.startswith(" ¯"))]
+        assert bubble == ["/ a \\", "\\ b /"], (
+            f"fantasmasay {label} with a trailing newline drew {bubble!r}"
+        )
+
     # ghost.cow must preserve literal backslashes when evaluated by Perl
     perl = shutil.which("perl")
     if perl:

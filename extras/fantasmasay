@@ -10,6 +10,11 @@ elif [ ! -t 0 ]; then
 else
   MSG=""
 fi
+# `$(cat)` already drops trailing newlines; do the same for arguments so they
+# do not draw an empty last line.
+while [[ "$MSG" == *$'\n' ]]; do
+  MSG="${MSG%$'\n'}"
+done
 if [ -z "$MSG" ]; then
   MSG="boo."
 fi
