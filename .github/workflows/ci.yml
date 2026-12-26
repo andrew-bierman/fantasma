@@ -73,6 +73,13 @@ jobs:
           key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: spm-${{ runner.os }}-
 
+      # New Mac accounts use zsh; the runner image's account uses bash. The empty
+      # file stops zsh asking a new user to set one up.
+      - name: Use zsh like a new Mac account
+        run: |
+          sudo chsh -s /bin/zsh "$USER"
+          touch ~/.zshrc
+
       - name: Build
         run: swift build
 
@@ -120,6 +127,13 @@ jobs:
 
       - name: Unpack the app
         run: ditto -x -k "$RUNNER_TEMP/app/Fantasma-app.zip" "$RUNNER_TEMP/app"
+
+      # New Mac accounts use zsh; the runner image's account uses bash. The empty
+      # file stops zsh asking a new user to set one up.
+      - name: Use zsh like a new Mac account
+        run: |
+          sudo chsh -s /bin/zsh "$USER"
+          touch ~/.zshrc
 
       - name: GUI walkthrough
         env:

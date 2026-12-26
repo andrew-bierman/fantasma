@@ -187,6 +187,11 @@ if ! "$OSASC" -e 'tell application "System Events" to keystroke ""' >/dev/null 2
   exit 1
 fi
 
+if [[ "$(dscl . -read "/Users/$(id -un)" UserShell)" != */zsh ]]; then
+  echo "The walkthrough needs zsh as your login shell." >&2
+  exit 1
+fi
+
 CONFIG_PATH="$HOME/.config/fantasma/fantasma.conf"
 STATE_PATH="$HOME/Library/Application Support/Fantasma/state.toml"
 BACKUP_DIR="$(mktemp -d "$SCRATCH_ROOT/fantasma-e2e-backup.XXXXXX")"
@@ -479,17 +484,38 @@ wait_for "Cmd+W to hide the float" 50 windows_are 0
 
 # --- Flow 3: LastWorkingDirectory across summons and windows ---
 say_step "Flow 3: The last directory carries over to the next float and window"
-SUB_DIR="$E2E_WORK_DIR/subdir"
+SUB_DIR="$E2E_WORK_DIR/café menu"
 mkdir -p "$SUB_DIR"
 SUB_DIR="$(cd "$SUB_DIR" && pwd -P)"
-# Fantasma loads no shell integration, so a plain cd goes unreported.
-report_directory() { printf 'cd %s && printf "\\033]7;file://localhost%%s\\007" "$PWD" > /dev/tty; pwd' "$1"; }
 show_float
-expect "cd in the float" "$(shell_output "$(report_directory "$SUB_DIR")")" "$SUB_DIR"
+expect "cd in the float" "$(shell_output "cd $E2E_WORK_DIR/caf*; pwd")" "$SUB_DIR"
 hide_float
 show_float
 expect "directory of the next float" "$(shell_output pwd)" "$SUB_DIR"
 screenshot 3-directory
+
+say_step "Flow 3b: Cmd+Up and Cmd+Down move between prompts"
+# Each command fills more than a screen with its own color.
+fill() { shell_output "for i in {1..80}; do printf '\\033[4$1m\\033[K\\033[0m\\n'; done > /dev/tty; echo filled" > /dev/null; }
+fill 1
+fill 2
+fill 4
+shell_output 'echo end' > /dev/null
+color_is() { [[ "$(background_color)" == "$1" ]]; }
+color_is_not() { ! color_is "$1"; }
+sleep 0.5
+prompt_color="$(background_color)"
+press 'key code 126 using command down'
+wait_for "Cmd+Up to scroll to the last long command" 50 color_is_not "$prompt_color"
+last_color="$(background_color)"
+screenshot 3b-prompt-up
+press 'key code 126 using command down'
+wait_for "Cmd+Up to scroll to the command before it" 50 color_is_not "$last_color"
+color_is_not "$prompt_color" || say_fail "The second Cmd+Up went back to the last prompt"
+press 'key code 125 using command down'
+wait_for "Cmd+Down to come forward again" 50 color_is "$last_color"
+press 'key code 125 using command down'
+wait_for "Cmd+Down to return to the last prompt" 50 color_is "$prompt_color"
 
 # --- Flow 4: Tiled windows, Find bar, font zoom ---
 say_step "Flow 4a: Tiled windows open in the last directory"
@@ -500,7 +526,11 @@ OTHER_DIR="$E2E_WORK_DIR/other"
 mkdir -p "$OTHER_DIR"
 OTHER_DIR="$(cd "$OTHER_DIR" && pwd -P)"
 expect "directory of the first window" "$(shell_output pwd)" "$SUB_DIR"
-expect "cd in the first window" "$(shell_output "$(report_directory "$OTHER_DIR")")" "$OTHER_DIR"
+expect "cd in the first window" "$(shell_output "cd $OTHER_DIR; pwd")" "$OTHER_DIR"
+title_dir="$OTHER_DIR"
+[[ "$OTHER_DIR" != "$HOME"/* ]] || title_dir="~${OTHER_DIR#"$HOME"}"
+title_is() { [[ "$(system_events 'tell process "Fantasma" to return name of window 1')" == "$1" ]]; }
+wait_for "the title to name the folder" 30 title_is "fantasma — $title_dir"
 "$BIN_PATH" +new-window
 wait_for "a second tiled window" 50 windows_are 2
 sleep 1
