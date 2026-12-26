@@ -25,12 +25,13 @@ Apple silicon, macOS 14+.
 
 - `fantasma +toggle-float` or your `hotkey` summons the float. Click away, ⌘W or summon again to hide it. It remembers size and position.
 - `fantasma +new-window` opens a tiled window.
-- ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘, settings.
+- ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘K clear · ⌘↑ / ⌘↓ previous and next prompt · ⌘, settings.
+- A command you leave running keeps going when the float hides, and Fantasma tells you when a long one ends.
 - The menu-bar ghost opens Settings, toggles the float and checks for updates.
 
 ## Configure
 
-Settings (⌘,) writes `~/.config/fantasma/fantasma.conf`. Fantasma also reads theme, font and padding from your Ghostty config. Common keys:
+Settings (⌘,) lets you search and preview themes, and writes `~/.config/fantasma/fantasma.conf`. Fantasma also reads theme, font and padding from your Ghostty config. Common keys:
 
 ```
 theme = Dracula

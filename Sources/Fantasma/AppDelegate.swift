@@ -1260,6 +1260,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         armHold = nil
     }
 
+    /// The terminal that has the keyboard, if any.
+    var focusedSurface: TerminalSurface? {
+        window?.isKeyWindow == true ? surface : focusedNormalWindow?.surface
+    }
+
+    private var focusedNormalWindow: NormalWindowController? {
+        normalWindows.first { $0.window.isKeyWindow }
+    }
+
+    func toggleFindInFocusedTerminal() {
+        if window?.isKeyWindow == true {
+            toggleFloatFindBar()
+        } else {
+            focusedNormalWindow?.toggleFind()
+        }
+    }
+
     private func toggleFloatFindBar() {
         guard let findBar else { return }
         findBar.toggle()

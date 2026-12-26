@@ -68,6 +68,22 @@ enum AppMenus {
             keyEquivalent: "a"
         ))
 
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        mainMenu.addItem(submenu("View", target: target, [
+            ("Find", #selector(AppDelegate.findFromMenu(_:)), "f"),
+            nil,
+            ("Bigger", #selector(AppDelegate.biggerFromMenu(_:)), "="),
+            ("Smaller", #selector(AppDelegate.smallerFromMenu(_:)), "-"),
+            ("Actual Size", #selector(AppDelegate.actualSizeFromMenu(_:)), "0"),
+            nil,
+            ("Clear", #selector(AppDelegate.clearFromMenu(_:)), "k"),
+        ]))
+        mainMenu.addItem(submenu("Shell", target: target, [
+            ("Previous Prompt", #selector(AppDelegate.previousPromptFromMenu(_:)), up),
+            ("Next Prompt", #selector(AppDelegate.nextPromptFromMenu(_:)), down),
+        ]))
+
         let windowItem = NSMenuItem()
         mainMenu.addItem(windowItem)
         let windowMenu = NSMenu(title: "Window")
@@ -87,6 +103,25 @@ enum AppMenus {
         ))
 
         return mainMenu
+    }
+
+    /// Items that act on the focused terminal; nil is a separator.
+    private static func submenu(
+        _ title: String, target: AppDelegate, _ entries: [(title: String, action: Selector, key: String)?]
+    ) -> NSMenuItem {
+        let menu = NSMenu(title: title)
+        for entry in entries {
+            guard let entry else {
+                menu.addItem(.separator())
+                continue
+            }
+            let item = NSMenuItem(title: entry.title, action: entry.action, keyEquivalent: entry.key)
+            item.target = target
+            menu.addItem(item)
+        }
+        let item = NSMenuItem()
+        item.submenu = menu
+        return item
     }
 
     /// The menu-bar ghost's menu.
@@ -111,4 +146,29 @@ enum AppMenus {
         menu.addItem(quitItem)
         return menu
     }
+}
+
+extension AppDelegate: NSMenuItemValidation {
+    private static let terminalActions: Set<Selector> = [
+        #selector(findFromMenu(_:)),
+        #selector(biggerFromMenu(_:)),
+        #selector(smallerFromMenu(_:)),
+        #selector(actualSizeFromMenu(_:)),
+        #selector(clearFromMenu(_:)),
+        #selector(previousPromptFromMenu(_:)),
+        #selector(nextPromptFromMenu(_:)),
+    ]
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard let action = menuItem.action, Self.terminalActions.contains(action) else { return true }
+        return focusedSurface != nil
+    }
+
+    @objc func findFromMenu(_ sender: Any?) { toggleFindInFocusedTerminal() }
+    @objc func biggerFromMenu(_ sender: Any?) { focusedSurface?.applyFontZoom(.increase) }
+    @objc func smallerFromMenu(_ sender: Any?) { focusedSurface?.applyFontZoom(.decrease) }
+    @objc func actualSizeFromMenu(_ sender: Any?) { focusedSurface?.applyFontZoom(.reset) }
+    @objc func clearFromMenu(_ sender: Any?) { focusedSurface?.terminalView.performBindingAction("clear_screen") }
+    @objc func previousPromptFromMenu(_ sender: Any?) { focusedSurface?.terminalView.jumpToPrompt(by: -1) }
+    @objc func nextPromptFromMenu(_ sender: Any?) { focusedSurface?.terminalView.jumpToPrompt(by: 1) }
 }
