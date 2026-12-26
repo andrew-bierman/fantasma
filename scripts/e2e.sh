@@ -544,6 +544,7 @@ settings_open() { [[ "$(system_events 'tell process "Fantasma" to return exists 
 settings_closed() { ! settings_open; }
 shell_pid="$(shell_output 'echo $$')"
 color_before="$(background_color)"
+rows_before="$(terminal_rows)"
 press 'keystroke "," using command down'
 wait_for "Settings to open" 50 settings_open
 screenshot 5a-settings
@@ -560,6 +561,7 @@ wait_for "Save to close Settings" 50 settings_closed
 config_has "theme = Nord" || say_fail "Saving did not write theme = Nord: $(cat "$CONFIG_PATH")"
 config_has "hotkey = ctrl+alt+shift+j" || say_fail "Saving a theme changed the hotkey"
 expect "shell after a theme change" "$(shell_output 'echo $$')" "$shell_pid"
+expect "rows after a theme change" "$(terminal_rows)" "$rows_before"
 color_after="$(background_color)"
 [[ "$color_after" != "$color_before" ]] || say_fail "The open terminal kept its color $color_before"
 screenshot 5a-terminal-nord
