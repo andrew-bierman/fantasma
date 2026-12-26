@@ -9,9 +9,11 @@
 
   `hooks/pre-commit` blocks commits when `main` is checked out; all changes land
   via branch and pull request.
-- Use a clean worktree at a freshly fetched `origin/main` for release
-  evidence. Record its full SHA, the `VERSION` at that SHA, and the
-  matching macOS CI run. Set `TMPDIR` to an SSD-backed scratch directory (for
+- Never edit a version. `VERSION` reads `0.0.0` on `main`; a merge tags the
+  next number. See [Version policy](docs/RELEASING.md#version-policy-and-signing-secrets).
+- Use a clean worktree at the version tag being released for release evidence.
+  Record the tag, the `main` commit it was made from, and the matching macOS CI
+  run. Set `TMPDIR` to an SSD-backed scratch directory (for
   example `~/.cache/fantasma/tmp`) on machines that mount `/tmp` as tmpfs.
 - Run local verification commands that match CI:
   - Offline release drift & asset unit tests (Linux or macOS):
@@ -23,12 +25,11 @@
   - Bundle, codesign, and non-GUI CLI verification (macOS, no Accessibility
     required): `scripts/e2e.sh --bundle-only`
 - Run Swift build, `swift test`, and `scripts/build-app.sh` on macOS. On the
-  release workflow, dispatch `publish=false` from `main` for a signed,
+  release workflow, dispatch `publish=false` from `main` with the `tag` for a signed,
   notarized ZIP and `.sha256` sidecar. Record the workflow SHA and checksum the
   inner `Fantasma-<version>-arm64.zip` after downloading the Actions artifact.
-- For publication, verify the current remote `main` SHA and unused tag
-  immediately before dispatch. Repeat candidate verification if `main`
-  advances, including after a documentation merge. Verify the published ZIP and
+- For publication, check immediately before dispatch that the tag exists and has
+  no GitHub release. Verify the published ZIP and
   `.zip.sha256` sidecar against the artifact from the publishing run (`gh
   release download <tag> --pattern 'Fantasma-*'` and `gh run download
   <publish-run> --name '<artifact>'`). Keep any earlier preflight digest with

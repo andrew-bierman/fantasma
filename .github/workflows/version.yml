@@ -1,0 +1,18 @@
+# A merge to main tags the next version once ci passes on that commit.
+# It publishes nothing: a release stays by hand. See docs/RELEASING.md, "Version policy".
+name: Version
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  version:
+    permissions:
+      contents: write # push the tag
+      actions: write # read the ci run
+    uses: andrew-bierman/.github/.github/workflows/version.yml@main
+    with:
+      wait_for: ci.yml
