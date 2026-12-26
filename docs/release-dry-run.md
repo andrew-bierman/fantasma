@@ -70,12 +70,12 @@ syspolicy_check distribution Fantasma.app
 
 ## 3. Step-by-Step CI Dry-Run (`publish=false`)
 
-1. Confirm `main` has the candidate commit, `VERSION` is bumped to an unused semver value, and the `ci` workflow is green on that SHA.
-2. Dispatch the release workflow on `main` with `publish=false`:
-   - **GitHub UI:** **Actions → macOS release → Run workflow**, select branch `main`, and leave **Publish a GitHub release from VERSION** unchecked.
+1. Pick a version tag with no GitHub release, and confirm the `ci` workflow is green on the `main` commit it was made from. Without a tag the run builds `main` as `0.0.0`, which is for trying the workflow only.
+2. Dispatch the release workflow on `main` with the `tag` and `publish=false`:
+   - **GitHub UI:** **Actions → macOS release → Run workflow**, select branch `main`, and enter the `tag`, and leave **Publish a GitHub release for the tag** unchecked.
    - **CLI:**
      ```bash
-     gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f publish=false
+     gh workflow run release.yml --repo andrew-bierman/fantasma --ref main -f tag=vX.Y.Z -f publish=false
      ```
 3. Verify expected job outcomes:
    - **`notarize` job (`macos-26`, `macos-notarization` environment):**
@@ -103,7 +103,7 @@ syspolicy_check distribution Fantasma.app
 
 ## 4. Local Preflight and Dry-Run Commands
 
-Run these checks on macOS from a clean `main` checkout before dispatching a release:
+Run these checks on macOS from a clean checkout of the version tag (`git checkout vX.Y.Z`) before dispatching a release:
 
 ```bash
 scripts/release-check.sh

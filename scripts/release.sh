@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Cuts a release: runs release-check, builds the bundle, zips it, tags
-# v$VERSION, publishes the GitHub release, and updates the Homebrew tap.
-# Tags are immutable — re-running after a cut requires a VERSION bump.
+# Cuts a release from a checked-out version tag: runs release-check, builds the
+# bundle, zips it, publishes the GitHub release for the tag, and updates the
+# Homebrew tap. Merging to main creates the tags; this script creates none.
 # Pass --dry-run or set DRY_RUN=1 to run preflight, tests, build, and
-# zip+.sha256 packaging without tagging, pushing, creating a GitHub release,
+# zip+.sha256 packaging without creating a GitHub release
 # or mutating a Homebrew tap checkout (FANTASMA_TAP_DIR).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,7 +19,7 @@ for arg in "$@"; do
     -h|--help)
       echo "Usage: $0 [--dry-run] [--allow-unsigned]"
       echo "  --dry-run         Run preflight, tests, build, and zip+.sha256 packaging without"
-      echo "                    tagging, pushing, creating a GitHub release, or updating"
+      echo "                    creating a GitHub release or updating"
       echo "                    FANTASMA_TAP_DIR (also honors DRY_RUN=1)."
       echo "  --allow-unsigned  Allow publishing a live release without FANTASMA_NOTARIZE=1."
       exit 0
@@ -90,16 +90,14 @@ fi
 if [ "$DRY_RUN" = "1" ]; then
   echo "[dry-run] Packaged $ZIP_PATH (sha256: $SHA256, wrote $SHA256_PATH)"
   if [ -n "$TAP_DIR" ]; then
-    echo "[dry-run] Skipped git tag v$VERSION, git push, $GH_CMD release create, and tap update ($TAP_DIR)"
+    echo "[dry-run] Skipped $GH_CMD release create and tap update ($TAP_DIR)"
   else
-    echo "[dry-run] Skipped git tag v$VERSION, git push, $GH_CMD release create, and tap update (FANTASMA_TAP_DIR unset)"
+    echo "[dry-run] Skipped $GH_CMD release create and tap update (FANTASMA_TAP_DIR unset)"
   fi
   exit 0
 fi
 
-git tag "v$VERSION" main
-git push -q origin "v$VERSION"
-"$GH_CMD" release create "v$VERSION" "$ZIP_PATH" "$SHA256_PATH" \
+"$GH_CMD" release create "v$VERSION" "$ZIP_PATH" "$SHA256_PATH" --verify-tag \
   --title "Fantasma v$VERSION" \
   --notes "See commits since the previous release. Apple silicon build."
 
