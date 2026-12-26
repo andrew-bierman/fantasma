@@ -314,11 +314,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let normal = isFloat ? nil : self.normalWindows.first(where: { $0.window === event.window })
             guard isFloat || normal != nil else { return event }
 
-            let characters = Self.shortcutCharacters(
-                ignoringModifiers: event.charactersIgnoringModifiers,
-                modifierFlags: event.modifierFlags,
-                applying: { event.characters(byApplyingModifiers: $0) }
-            )
+            let characters = event.charactersIgnoringModifiers
 
             // Zoom keys first (⌘=/⌘+/⌘−/⌘0 and numeric keypad equivalents);
             // these allow .shift (for ⌘+) and .numericPad while rejecting
