@@ -104,15 +104,15 @@ FANTASMA_APP="$app" scripts/smoke.sh
 printf 'Smoke exit status: %s\n' "$?"
 ```
 
-- **Pass** requires exit status `0` and `SMOKE OK`.
+- **Pass** requires exit status `0` and `E2E GUI OK`.
 - **Blocked** if the script reports `Accessibility permission missing`. Record
   the output and exit status, enable the driving app, and retry from that app.
   If the preflight still exits, check whether the host may control **System
   Events** under **Privacy & Security → Automation** and record any blocker.
 - **Fail** for other script errors. Record the command, exit status, and failing
-  assertion. The app can stay visible on reopen, which makes the script report
-  `AE3: reopen while visible did not hide`. Keep that result and continue
-  independent manual checks whenever the candidate can launch.
+  assertion. The script also prints which app had focus and the end of
+  `fantasma.log`, and saves `failure.png`. Continue independent manual checks
+  whenever the candidate can launch.
 
 ## Hotkey, Command-drag, and relaunch
 
@@ -243,7 +243,7 @@ PR URL and merge state:
 
 For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) QA walkthrough:
 
-- **CI / headless bundle & CLI check (no Accessibility needed):**
+- **Bundle and CLI check (no Accessibility needed):**
 
   ```bash
   scripts/e2e.sh --bundle-only
@@ -251,19 +251,28 @@ For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) Q
 
   Verifies `Fantasma.app` bundle structure, `CFBundleShortVersionString == VERSION`, `codesign --verify --deep --strict`, `+verify-bundle`, `--help`, `+list-themes`, `+show-config`, and symlinked CLI invocation.
 
-- **Mac mini / local GUI walkthrough (requires Accessibility permission):**
+- **GUI walkthrough (requires Accessibility permission):**
+
+  Every pull request runs it on a hosted Mac in the `gui-e2e` CI job, which
+  drives the app that `build-test` packaged. The job's `gui-e2e` artifact holds
+  one screenshot per flow, `fantasma.log` and any crash report. To run it on
+  your own Mac, in a session where it may stop running copies:
 
   ```bash
   FANTASMA_APP="$PWD/Fantasma.app" scripts/e2e.sh
   ```
 
-  Automatically backs up and restores `fantasma.conf` and `state.toml` on exit, then exercises:
-  1. Single-process launch and menu bar item presence.
-  2. 10x summon/dismiss toggle loop without leaking windows.
-  3. Real PTY input/output (`echo fantasma-e2e`) and `LastWorkingDirectory` preservation across dismiss/re-summon.
-  4. Tiled normal windows (`+new-window`), Find bar (`Cmd+F`), and font zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`).
-  5. Config persistence (`hotkey` + `theme`) across relaunch.
-  6. `Check for Updates…` menu item presence.
+  It backs up and restores `fantasma.conf` and `state.toml`, saves screenshots
+  to `.build/gui-e2e`, and checks the effect of every keystroke:
+  1. One process, one focused float and a menu bar item after launch.
+  2. Ten summon/dismiss rounds without a leaked window.
+  3. The global hotkey summons, hides, and moves to a new chord on reload.
+  4. Reopening the app, focus loss and `Cmd+W` hide the float; the next summon
+     accepts typing without a click.
+  5. The next float and the next tiled window open in the last directory.
+  6. Find keeps its word out of the shell; zoom changes the grid and resets.
+  7. `Cmd+,` opens Settings; hotkey and theme survive a relaunch.
+  8. The `Check for Updates…` menu item exists.
 
 - **Optional live distribution flags (Mac mini / clean macOS user):**
   - `--require-notarized`: enforce `spctl -a -vv` Gatekeeper acceptance on a signed/notarized candidate.

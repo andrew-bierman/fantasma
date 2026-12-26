@@ -80,7 +80,16 @@ enum UpdateInstaller {
         }
     }
 
-    private static func stage(_ release: UpdateRelease, beside app: URL) async throws -> URL {
+    /// Downloads `release` next to `app` and returns the verified bundle, ready to swap in.
+    /// The staging folder is removed when any check fails.
+    static func stage(
+        _ release: UpdateRelease,
+        beside app: URL,
+        download fetch: (URL) async throws -> (URL, URLResponse) = UpdateInstaller.downloadArchive,
+        run: (_ executable: String, _ arguments: [String], _ failure: String) throws -> Void = {
+            try UpdateInstaller.run($0, $1, failure: $2)
+        }
+    ) async throws -> URL {
         try validateArchiveURL(release.archiveURL, version: release.version)
         let parent = app.deletingLastPathComponent()
         sweepAbandonedStaging(in: parent)
@@ -90,14 +99,7 @@ enum UpdateInstaller {
         let marker = markStaging(folder)
         defer { if let marker { Darwin.close(marker) } }
         do {
-            let configuration = URLSessionConfiguration.ephemeral
-            configuration.timeoutIntervalForRequest = 60
-            configuration.timeoutIntervalForResource = 300
-            configuration.urlCache = nil
-            configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-            let session = URLSession(configuration: configuration)
-            defer { session.finishTasksAndInvalidate() }
-            let (download, response) = try await session.download(from: release.archiveURL)
+            let (download, response) = try await fetch(release.archiveURL)
             defer { try? FileManager.default.removeItem(at: download) }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw Failure("GitHub couldn’t provide the update download.")
@@ -106,7 +108,7 @@ enum UpdateInstaller {
                 throw Failure("The download checksum doesn’t match the release.")
             }
             try validateArchiveEntries(at: download, version: release.version)
-            try run("/usr/bin/ditto", ["-x", "-k", download.path, folder.path], failure: "The update ZIP couldn’t be opened.")
+            try run("/usr/bin/ditto", ["-x", "-k", download.path, folder.path], "The update ZIP couldn’t be opened.")
 
             let candidate = candidateURL(in: folder, version: release.version)
             try validateBundleDirectory(candidate.deletingLastPathComponent())
@@ -116,18 +118,29 @@ enum UpdateInstaller {
             }
             let requirement = #"=anchor apple generic and identifier "com.andrewbierman.fantasma" and certificate leaf[subject.OU] = "666HGMV2LU" and certificate leaf[field.1.2.840.113635.100.6.1.13] exists"#
             try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", requirement, candidate.path],
-                    failure: "The download isn’t signed by Fantasma’s developer.")
+                    "The download isn’t signed by Fantasma’s developer.")
             let verifier = distributionVerifierCommand(for: candidate.path)
             try run(verifier.executable, verifier.arguments,
-                    failure: "macOS couldn’t verify the download for distribution.")
+                    "macOS couldn’t verify the download for distribution.")
             try run(candidate.appendingPathComponent("Contents/MacOS/Fantasma").path, ["+verify-bundle"],
-                    failure: "The downloaded app couldn’t load its terminal resources.")
+                    "The downloaded app couldn’t load its terminal resources.")
             try unmarkStaging(folder)
             return candidate
         } catch {
             try? FileManager.default.removeItem(at: folder)
             throw error
         }
+    }
+
+    static func downloadArchive(from url: URL) async throws -> (URL, URLResponse) {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 60
+        configuration.timeoutIntervalForResource = 300
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        let session = URLSession(configuration: configuration)
+        defer { session.finishTasksAndInvalidate() }
+        return try await session.download(from: url)
     }
 
     private static let stagingPrefix = ".fantasma-update-"

@@ -1010,6 +1010,230 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertEqual(marker(of: candidate), "new")
     }
 
+    // MARK: - Staging real archives
+
+    func testStageRejectsAWrongChecksum() async throws {
+        try await assertStageFails("The download checksum doesn’t match the release.", sha256: String(repeating: "0", count: 64))
+    }
+
+    func testStageRejectsAWrongBundleVersion() async throws {
+        try await assertStageFails("The downloaded app has an unexpected version.", bundleVersion: "0.4.27")
+    }
+
+    func testStageRejectsAnAdHocSignature() async throws {
+        try await assertStageFails("The download isn’t signed by Fantasma’s developer.")
+    }
+
+    func testStageRejectsAFailedDownload() async throws {
+        try await assertStageFails("GitHub couldn’t provide the update download.", statusCode: 404)
+    }
+
+    func testStageRejectsAnArchiveOutsideItsVersionedFolder() async throws {
+        try await assertStageFails(
+            "The update archive contains an unexpected path: Other/", archiveFolder: "Other"
+        )
+    }
+
+    func testStageRejectsAnAppWithoutAnInfoPlist() async throws {
+        try await assertStageFails("The app bundle is missing a valid Contents/Info.plist.") { app in
+            try FileManager.default.removeItem(at: app.appendingPathComponent("Contents/Info.plist"))
+        }
+    }
+
+    /// The archive check refuses symlinks, so the folder is swapped for one after extraction.
+    func testStageRejectsALinkInPlaceOfTheExtractedFolder() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try makeStageFixture(in: dir)
+        do {
+            _ = try await UpdateInstaller.stage(
+                fixture.release, beside: fixture.installed, download: fixture.download
+            ) { executable, arguments, failure in
+                try UpdateInstaller.run(executable, arguments, failure: failure)
+                guard executable == "/usr/bin/ditto" else { return }
+                let extracted = URL(fileURLWithPath: try XCTUnwrap(arguments.last))
+                    .appendingPathComponent("Fantasma-0.4.28")
+                let moved = dir.appendingPathComponent("moved")
+                try FileManager.default.moveItem(at: extracted, to: moved)
+                try FileManager.default.createSymbolicLink(at: extracted, withDestinationURL: moved)
+            }
+            XCTFail("expected stage to fail")
+        } catch {
+            XCTAssertEqual(
+                error.localizedDescription, "The app bundle must be a directory, not a symbolic link or file."
+            )
+        }
+        try assertNothingStaged(in: dir, installed: fixture.installed)
+    }
+
+    func testStageRejectsAnUnofficialURLWithoutDownloading() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let release = UpdateRelease(
+            version: try XCTUnwrap(FantasmaVersion("0.4.28")),
+            archiveURL: try XCTUnwrap(URL(string: "https://example.com/Fantasma-0.4.28-arm64.zip")),
+            sha256: ""
+        )
+        do {
+            _ = try await UpdateInstaller.stage(release, beside: dir.appendingPathComponent("Fantasma.app")) { _ in
+                XCTFail("must not download")
+                throw TestError.stageFailed
+            }
+            XCTFail("expected stage to fail")
+        } catch {
+            XCTAssertEqual(
+                error.localizedDescription, "The update download URL isn’t an official Fantasma release archive."
+            )
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path), [])
+    }
+
+    /// Only the developer's certificate and Apple's notary can satisfy the last three tools,
+    /// so their order and their failures are checked with recorded answers. Extraction is real.
+    func testStageRunsEveryVerifierInOrderAndStopsAtAFailure() async throws {
+        let messages = [
+            "The download isn’t signed by Fantasma’s developer.",
+            "macOS couldn’t verify the download for distribution.",
+            "The downloaded app couldn’t load its terminal resources.",
+        ]
+        for failing in [nil, 0, 1, 2] as [Int?] {
+            let dir = try makeTempDirectory()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let fixture = try makeStageFixture(in: dir)
+            var calls: [(executable: String, arguments: [String])] = []
+            let answer: (String, [String], String) throws -> Void = { executable, arguments, failure in
+                if executable == "/usr/bin/ditto" {
+                    return try UpdateInstaller.run(executable, arguments, failure: failure)
+                }
+                calls.append((executable, arguments))
+                if calls.count - 1 == failing { throw UpdateInstaller.Failure(failure) }
+            }
+
+            do {
+                let candidate = try await UpdateInstaller.stage(
+                    fixture.release, beside: fixture.installed, download: fixture.download, run: answer
+                )
+                XCTAssertNil(failing)
+                XCTAssertEqual(calls.count, 3)
+                XCTAssertEqual(calls[0].executable, "/usr/bin/codesign")
+                XCTAssertTrue(calls[0].arguments.contains { $0.contains("666HGMV2LU") })
+                XCTAssertEqual(calls[1].executable, UpdateInstaller.distributionVerifierCommand(for: "").executable)
+                XCTAssertEqual(calls[2].executable, candidate.appendingPathComponent("Contents/MacOS/Fantasma").path)
+                XCTAssertEqual(calls[2].arguments, ["+verify-bundle"])
+                let staging = candidate.deletingLastPathComponent().deletingLastPathComponent()
+                XCTAssertFalse(
+                    FileManager.default.fileExists(atPath: staging.appendingPathComponent(".staging").path),
+                    "a staged app must not look abandoned"
+                )
+            } catch {
+                let index = try XCTUnwrap(failing, "unexpected failure: \(error)")
+                XCTAssertEqual(error.localizedDescription, messages[index])
+                XCTAssertEqual(calls.count, index + 1, "nothing may run after a failed check")
+                try assertNothingStaged(in: dir, installed: fixture.installed)
+            }
+        }
+    }
+
+    /// Run by scripts/e2e-live-ipc.sh, which sets FANTASMA_E2E_LIVE=1. Downloads the release.
+    func testLatestPublishedReleaseStages() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        try XCTSkipUnless(environment["FANTASMA_E2E_LIVE"] == "1", "needs FANTASMA_E2E_LIVE=1")
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let installed = dir.appendingPathComponent("Fantasma.app", isDirectory: true)
+        try makeAppBundle(at: installed, version: "0.0.1", marker: "old")
+
+        let token = environment["GITHUB_TOKEN"]
+        let result = try await UpdateChecker.check(currentVersion: "0.0.1") { request in
+            var request = request
+            // Hosted runners share an address, so anonymous requests hit the rate limit.
+            if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+            return try await URLSession.shared.data(for: request)
+        }
+        guard case .available(let release) = result else { return XCTFail("no published release found") }
+
+        let candidate = try await UpdateInstaller.stage(release, beside: installed)
+        XCTAssertEqual(UpdateInstaller.bundleVersion(at: candidate), release.version.description)
+        XCTAssertEqual(marker(of: installed), "old")
+    }
+
+    private struct StageFixture {
+        let release: UpdateRelease
+        let installed: URL
+        let download: (URL) async throws -> (URL, URLResponse)
+    }
+
+    /// Packs an ad hoc signed app the way release.yml does and serves it from disk.
+    private func makeStageFixture(
+        in dir: URL,
+        archiveFolder: String = "Fantasma-0.4.28",
+        bundleVersion: String = "0.4.28",
+        sha256: String? = nil,
+        statusCode: Int = 200,
+        modify: (URL) throws -> Void = { _ in }
+    ) throws -> StageFixture {
+        let installed = dir.appendingPathComponent("Fantasma.app", isDirectory: true)
+        try makeAppBundle(at: installed, version: "0.4.27", marker: "old")
+
+        let source = dir.appendingPathComponent("source", isDirectory: true)
+        let folder = source.appendingPathComponent(archiveFolder, isDirectory: true)
+        let app = folder.appendingPathComponent("Fantasma.app", isDirectory: true)
+        try makeAppBundle(at: app, version: bundleVersion)
+        let executable = app.appendingPathComponent("Contents/MacOS/Fantasma")
+        try FileManager.default.createDirectory(
+            at: executable.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: executable)
+        try UpdateInstaller.run("/usr/bin/codesign", ["--force", "--sign", "-", app.path], failure: "sign")
+        try modify(app)
+        let zip = dir.appendingPathComponent("release.zip")
+        try UpdateInstaller.run("/usr/bin/ditto", ["-c", "-k", "--keepParent", folder.path, zip.path], failure: "pack")
+
+        let base = try makeTestRelease(version: "0.4.28")
+        let release = UpdateRelease(
+            version: base.version,
+            archiveURL: base.archiveURL,
+            sha256: try sha256 ?? UpdateInstaller.sha256Hex(of: zip)
+        )
+        return StageFixture(release: release, installed: installed) { url in
+            let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: nil)
+            return (zip, try XCTUnwrap(response))
+        }
+    }
+
+    private func assertStageFails(
+        _ message: String,
+        archiveFolder: String = "Fantasma-0.4.28",
+        bundleVersion: String = "0.4.28",
+        sha256: String? = nil,
+        statusCode: Int = 200,
+        line: UInt = #line,
+        modify: (URL) throws -> Void = { _ in }
+    ) async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try makeStageFixture(
+            in: dir, archiveFolder: archiveFolder, bundleVersion: bundleVersion,
+            sha256: sha256, statusCode: statusCode, modify: modify
+        )
+        do {
+            _ = try await UpdateInstaller.stage(
+                fixture.release, beside: fixture.installed, download: fixture.download
+            )
+            XCTFail("expected stage to fail", line: line)
+        } catch {
+            XCTAssertEqual(error.localizedDescription, message, line: line)
+        }
+        try assertNothingStaged(in: dir, installed: fixture.installed, line: line)
+    }
+
+    private func assertNothingStaged(in dir: URL, installed: URL, line: UInt = #line) throws {
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertEqual(left.filter { $0.hasPrefix(".fantasma-update-") }, [], "staging folder left", line: line)
+        XCTAssertEqual(marker(of: installed), "old", line: line)
+        XCTAssertEqual(UpdateInstaller.bundleVersion(at: installed), "0.4.27", line: line)
+    }
+
     private func makeInstallFixture(in dir: URL) throws -> (installed: URL, staged: URL) {
         let installed = dir.appendingPathComponent("Fantasma.app", isDirectory: true)
         try makeAppBundle(at: installed, version: "0.4.27", marker: "old")
@@ -1148,6 +1372,7 @@ final class UpdateInstallerTests: XCTestCase {
         let contentsURL = appURL.appendingPathComponent("Contents", isDirectory: true)
         try FileManager.default.createDirectory(at: contentsURL, withIntermediateDirectories: true)
         let plist: [String: Any] = [
+            "CFBundleExecutable": "Fantasma",
             "CFBundleIdentifier": "com.andrewbierman.fantasma",
             "CFBundleShortVersionString": version,
         ]
