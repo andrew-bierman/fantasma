@@ -39,6 +39,8 @@ struct ConfigDiagnostic: Equatable {
         case emptyValue
         case unknownKey
         case invalidValue
+        /// Kept as written; the terminal shows the fallback theme.
+        case unknownTheme
     }
 
     let line: Int?
@@ -103,10 +105,10 @@ enum FantasmaConfigLoader {
         # fantasma configuration
         # Uncomment any setting line below to override the default.
 
-        # Theme name (any bundled catalog name)
+        # Theme name; `fantasma +list-themes` prints them all
         # theme = Dracula
         # Per-appearance themes; unset sides fall back to theme
-        # theme_light = Solarized Light
+        # theme_light = iTerm2 Solarized Light
         # theme_dark = Dracula
 
         # Font size (whole number, at least 1) and optional monospace family name
@@ -260,7 +262,7 @@ enum FantasmaConfigLoader {
 
     /// Load configuration together with readability status and 1-based
     /// diagnostics for `fantasma.conf`. Unknown Ghostty directives are
-    /// dropped silently without emitting diagnostics.
+    /// dropped silently; an unknown theme imported from there is reported.
     static func loadWithDiagnostics(
         path: String? = nil,
         ghosttyPath: String? = nil,
@@ -284,10 +286,14 @@ enum FantasmaConfigLoader {
         for (key, value) in fantasmaValues {
             values[key] = value
         }
+        let importedThemes = themeKeys.compactMap { key -> ConfigDiagnostic? in
+            guard fantasmaValues[key] == nil, let name = values[key] else { return nil }
+            return unknownTheme(name, key: key, line: nil)
+        }
         return FantasmaConfigLoadResult(
             config: resolve(values),
             primaryReadable: primaryReadable,
-            diagnostics: diagnostics,
+            diagnostics: diagnostics + importedThemes,
             hasInvalidHotkey: hasInvalidHotkey
         )
     }
@@ -520,6 +526,23 @@ enum FantasmaConfigLoader {
         "theme_dark",
     ]
 
+    private static let themeKeys = ["theme", "theme_light", "theme_dark"]
+
+    /// Nil when the catalog has `name`. A nil `line` means the name was
+    /// imported from the Ghostty config.
+    private static func unknownTheme(_ name: String, key: String, line: Int?) -> ConfigDiagnostic? {
+        guard ThemeCatalog.bundled.theme(named: name) == nil else { return nil }
+        let place = line.map { "Line \($0)" } ?? "Ghostty config"
+        let close = ThemeCatalog.bundled.suggestions(for: name)
+        let hint = close.isEmpty ? "" : ". Close names: \(close.joined(separator: ", "))"
+        return ConfigDiagnostic(
+            line: line,
+            kind: .unknownTheme,
+            key: key,
+            message: "\(place): unknown theme '\(name)' for '\(key)', using \(ThemeCatalog.fallback.name)\(hint)"
+        )
+    }
+
     private static func isValidValue(_ value: String, for key: String) -> Bool {
         switch key {
         case "font_size":
@@ -629,6 +652,9 @@ enum FantasmaConfigLoader {
                 }
                 if key == "hotkey" {
                     lastHotkeyInvalid = false
+                }
+                if themeKeys.contains(key), let unknown = unknownTheme(value, key: key, line: lineNumber) {
+                    diagnostics.append(unknown)
                 }
             }
             // Ghostty's repeated `font-family` lines list the primary font first

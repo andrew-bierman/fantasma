@@ -17,7 +17,10 @@ let package = Package(
         ),
         .testTarget(
             name: "FantasmaTests",
-            dependencies: ["Fantasma"]
+            dependencies: [
+                "Fantasma",
+                .product(name: "GhosttyTheme", package: "libghostty-spm"),
+            ]
         ),
     ]
 )

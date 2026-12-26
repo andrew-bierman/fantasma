@@ -95,6 +95,89 @@ final class SettingsTests: XCTestCase {
         ])
     }
 
+    func testAppearanceWritesOnlyEditedKeys() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        edited.theme = "Nord"
+        XCTAssertEqual(try edited.changes(from: original), ["theme": "Nord"])
+
+        edited = original
+        edited.fontSize = "15"
+        edited.fontFamily = "Menlo"
+        XCTAssertEqual(try edited.changes(from: original), ["font_size": "15", "font_family": "Menlo"])
+
+        for size in ["0", "-3", "12.5", "big"] {
+            edited.fontSize = size
+            XCTAssertThrowsError(try edited.changes(from: original), size)
+        }
+    }
+
+    func testTurningThePairOnSavesBothSidesAndOffClearsBoth() throws {
+        let single = SettingsValues(FantasmaConfig(theme: "Nord"))
+        XCTAssertFalse(single.usesThemePair)
+        var pair = single
+        pair.usesThemePair = true
+        XCTAssertEqual(try pair.changes(from: single), ["theme_light": "Nord", "theme_dark": "Nord"])
+
+        // A side the config leaves out shows the base theme and is not written.
+        let half = SettingsValues(FantasmaConfig(theme: "Nord", themeLight: "Nord Light"))
+        XCTAssertTrue(half.usesThemePair)
+        XCTAssertEqual(half.themeDark, "Nord")
+        var edited = half
+        edited.themeLight = "Rose Pine Dawn"
+        XCTAssertEqual(try edited.changes(from: half), ["theme_light": "Rose Pine Dawn"])
+
+        edited = half
+        edited.usesThemePair = false
+        XCTAssertEqual(try edited.changes(from: half), ["theme_light": "", "theme_dark": ""])
+    }
+
+    func testThePairStartsFromTheThemeJustPicked() throws {
+        let single = SettingsValues(FantasmaConfig(theme: "Nord"))
+        var edited = single
+        edited.theme = "Rose Pine"
+        edited.usesThemePair = true
+        XCTAssertEqual(
+            try edited.changes(from: single),
+            ["theme": "Rose Pine", "theme_light": "Rose Pine", "theme_dark": "Rose Pine"]
+        )
+
+        // A side with its own theme keeps it.
+        let half = SettingsValues(FantasmaConfig(theme: "Nord", themeLight: "Nord Light"))
+        edited = half
+        edited.usesThemePair = false
+        edited.theme = "Rose Pine"
+        edited.usesThemePair = true
+        XCTAssertEqual(try edited.changes(from: half), ["theme": "Rose Pine", "theme_dark": "Rose Pine"])
+    }
+
+    func testTurningOffAnImportedPairLastsAfterAReload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("ghostty.conf").path
+        try "theme = light:Nord Light,dark:Nord\n".write(toFile: ghostty, atomically: true, encoding: .utf8)
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        XCTAssertTrue(original.usesThemePair)
+        var edited = original
+        edited.usesThemePair = false
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path)
+
+        let reloaded = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: ghostty)
+        XCTAssertNil(reloaded.config.themeLight)
+        XCTAssertNil(reloaded.config.themeDark)
+        XCTAssertEqual(reloaded.diagnostics, [])
+    }
+
+    func testAnUnknownThemeSurvivesAnUnrelatedSave() throws {
+        let original = SettingsValues(FantasmaConfig(theme: "solarized  light"))
+        var edited = original
+        edited.menuBarIcon = false
+        XCTAssertEqual(try edited.changes(from: original), ["menu_bar_icon": "false"])
+    }
+
     func testNewlineSanitizationPreventsConfigDirectiveInjection() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -124,7 +207,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertFalse(raw.contains("\nremember_frame = false"))
 
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
-        XCTAssertTrue(result.diagnostics.isEmpty, "Unexpected diagnostics: \(result.diagnostics)")
+        XCTAssertEqual(result.diagnostics.map(\.kind), [.unknownTheme])
         XCTAssertTrue(result.config.menuBarIcon)
         XCTAssertTrue(result.config.clearOnOpen)
         XCTAssertTrue(result.config.rememberFrame)

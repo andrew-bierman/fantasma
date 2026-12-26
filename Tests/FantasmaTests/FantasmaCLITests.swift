@@ -1156,7 +1156,7 @@ final class FantasmaCLITests: XCTestCase {
             XCTAssertEqual(rejectedErrLines, ["Fantasma is shutting down."])
         }
 
-        // +list-themes (GhosttyThemeCatalog may be empty at runtime; verify exit 0, no stderr, and sorted output)
+        // +list-themes
         do {
             var stdoutLines: [String] = []
             var stderrLines: [String] = []
@@ -1167,6 +1167,7 @@ final class FantasmaCLITests: XCTestCase {
             )
             XCTAssertEqual(exitCode, 0)
             XCTAssertTrue(stderrLines.isEmpty)
+            XCTAssertGreaterThan(stdoutLines.count, 400)
             XCTAssertEqual(stdoutLines, stdoutLines.sorted())
         }
 
@@ -1177,7 +1178,7 @@ final class FantasmaCLITests: XCTestCase {
         let missingGhostty = (dir as NSString).appendingPathComponent("missing-ghostty.conf")
         try """
         font_family = Menlo
-        theme_light = Solarized Light
+        theme_light = iTerm2 Solarized Light
         theme_dark = Nord
         float_width = 640
         float_height = 420
@@ -1201,7 +1202,7 @@ final class FantasmaCLITests: XCTestCase {
         let output = stdoutLines.joined(separator: "\n")
         for expectedLine in [
             "font_family = Menlo",
-            "theme_light = Solarized Light",
+            "theme_light = iTerm2 Solarized Light",
             "theme_dark = Nord",
             "float_width = 640",
             "float_height = 420",

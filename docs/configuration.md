@@ -8,7 +8,9 @@ diagnostics on `fantasma +show-config`.
 Open **Settings…** from the menu-bar ghost, press **⌘,**, or run
 `fantasma +settings` while Fantasma is running. **Save** writes the settings
 you changed to `fantasma.conf` and applies the changes that support live
-reload. Floater size and placement changes apply on relaunch. **Show Config
+reload. **Appearance** has a searchable theme list with each theme's colors, an
+optional separate theme for light and dark, and the font. Floater size and
+placement changes apply on relaunch. **Show Config
 in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
@@ -24,7 +26,7 @@ explicit `float_*` config values always win over it.
 
 | Key | Default | Meaning |
 |-----|---------|---------|
-| `theme` | `Dracula` | Theme name; unknown names fall back to the engine default |
+| `theme` | `Dracula` | Theme name, as printed by `fantasma +list-themes`. Case and extra spaces don't matter. An unknown name shows Dracula, and `+show-config` suggests close names |
 | `theme_light` / `theme_dark` | *(unset)* | Per-appearance theme names; unset sides fall back to `theme`. Follows system appearance live |
 | `font_size` | `13` | Terminal font size (integer ≥ 1) |
 | `font_family` | *(engine default)* | Monospace family name |
@@ -55,6 +57,4 @@ explicit `float_*` config values always win over it.
 ## Known engine limits
 
 Engine-limited in the current `libghostty-spm` pin (`1.6.20261003`): numbered
-link hints (no API to enumerate on-screen links), and the theme catalog
-registry is empty at runtime — only built-in theme statics resolve (e.g.
-`Dracula`); arbitrary names fall back to the engine default.
+link hints (no API to enumerate on-screen links).

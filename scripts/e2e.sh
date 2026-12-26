@@ -94,8 +94,11 @@ verify_bundle_and_cli() {
   [[ "$version_out" == "fantasma $expected_version" ]] || \
     say_fail "--version output ($version_out) != fantasma $expected_version"
 
-  # GhosttyThemeCatalog is empty at runtime in libghostty-spm 1.6.20261003; verify exit 0.
-  "$BIN_PATH" +list-themes >/dev/null
+  local themes theme
+  themes="$("$BIN_PATH" +list-themes)"
+  for theme in "Dracula" "Catppuccin Mocha" "Nord"; do
+    grep -Fxq "$theme" <<< "$themes" || say_fail "+list-themes is missing $theme"
+  done
 
   config_out="$("$BIN_PATH" +show-config 2>/dev/null)"
   grep -q "^theme = " <<< "$config_out" || say_fail "+show-config missing theme"
@@ -234,6 +237,12 @@ cleanup() {
   sleep 0.5
   restore_file "$CONFIG_PATH" "fantasma.conf" || restored=0
   restore_file "$STATE_PATH" "state.toml" || restored=0
+  [[ -z "${WAS_DARK:-}" ]] || set_dark_mode "$WAS_DARK" || true
+  case "${WAS_KEYBOARD_UI:-}" in
+    "") ;;
+    unset) defaults delete -g AppleKeyboardUIMode 2>/dev/null || true ;;
+    *) defaults write -g AppleKeyboardUIMode -int "$WAS_KEYBOARD_UI" || true ;;
+  esac
   rm -rf "$E2E_WORK_DIR"
   cleanup_temp_dirs
   if [[ "$restored" -eq 0 ]]; then
@@ -346,6 +355,66 @@ write_config() {
   mkdir -p "$(dirname "$CONFIG_PATH")"
   printf '%s\n' "$@" > "$CONFIG_PATH"
 }
+
+config_has() { grep -Fxq -- "$1" "$CONFIG_PATH"; }
+
+# Presses the control with this accessibility identifier.
+click_id() {
+  "$OSASC" - "$1" <<'APPLESCRIPT' || say_fail "Could not press $1"
+on find_control(el, wanted)
+  tell application "System Events"
+    try
+      if value of attribute "AXIdentifier" of el is wanted then return el
+    end try
+    try
+      set kids to UI elements of el
+    on error
+      return missing value
+    end try
+  end tell
+  repeat with kid in kids
+    set hit to my find_control(contents of kid, wanted)
+    if hit is not missing value then return hit
+  end repeat
+  return missing value
+end find_control
+
+on run argv
+  set wanted to item 1 of argv
+  tell application "System Events" to tell process "Fantasma" to set roots to windows
+  repeat with root in roots
+    set hit to my find_control(contents of root, wanted)
+    if hit is not missing value then
+      tell application "System Events" to perform action "AXPress" of hit
+      return
+    end if
+  end repeat
+  error "no control named " & wanted
+end run
+APPLESCRIPT
+}
+
+focused_id() {
+  system_events 'tell process "Fantasma" to return value of attribute "AXIdentifier" of (value of attribute "AXFocusedUIElement")' 2>/dev/null || true
+}
+focus_is() { [[ "$(focused_id)" == "$1" ]]; }
+
+# The color, as rrggbb, just inside the bottom right corner of the front window.
+background_color() {
+  local shot="$E2E_WORK_DIR/pixel" x y w h
+  IFS=', ' read -r x y w h < <(system_events 'tell process "Fantasma" to return (position of window 1) & (size of window 1)')
+  screencapture -x -R "$((x + w - 24)),$((y + h - 24)),4,4" "$shot.png"
+  sips -s format bmp "$shot.png" --out "$shot.bmp" >/dev/null
+  python3 -c 'import sys
+d = open(sys.argv[1], "rb").read()
+start = int.from_bytes(d[10:14], "little")
+print("%02x%02x%02x" % (d[start + 2], d[start + 1], d[start]))' "$shot.bmp"
+}
+background_is_light() { [[ "$((16#$(background_color | cut -c1-2)))" -gt 128 ]]; }
+background_is_dark() { [[ "$((16#$(background_color | cut -c1-2)))" -le 128 ]]; }
+
+# Changes the whole Mac's appearance; cleanup puts it back.
+set_dark_mode() { system_events "tell appearance preferences to set dark mode to $1"; }
 
 terminal_rows() { shell_output 'stty size < /dev/tty' | cut -d' ' -f1; }
 chord_g() { press 'key code 5 using {control down, option down, shift down}'; }
@@ -477,29 +546,96 @@ wait_for "Cmd+W to close the second window" 50 windows_are 1
 expect "typing in the remaining window" "$(shell_output 'echo first')" "first"
 
 # --- Flow 5: Settings & config persistence across relaunch ---
-say_step "Flow 5a: Cmd+, opens Settings"
+say_step "Flow 5a: Pick a theme in Settings with the pointer"
 settings_open() { [[ "$(system_events 'tell process "Fantasma" to return exists window "Fantasma Settings"')" == "true" ]]; }
 settings_closed() { ! settings_open; }
+shell_pid="$(shell_output 'echo $$')"
+color_before="$(background_color)"
+rows_before="$(terminal_rows)"
 press 'keystroke "," using command down'
 wait_for "Settings to open" 50 settings_open
-screenshot 5-settings
+screenshot 5a-settings
+click_id settings-theme
+wait_for "the theme search to take the keyboard" 50 focus_is theme-search
+type_text "nord"
+sleep 0.5
+screenshot 5a-theme-list
+click_id theme-row-Nord
+sleep 0.5
+screenshot 5a-theme-picked
+click_id settings-save
+wait_for "Save to close Settings" 50 settings_closed
+config_has "theme = Nord" || say_fail "Saving did not write theme = Nord: $(cat "$CONFIG_PATH")"
+config_has "hotkey = ctrl+alt+shift+j" || say_fail "Saving a theme changed the hotkey"
+expect "shell after a theme change" "$(shell_output 'echo $$')" "$shell_pid"
+expect "rows after a theme change" "$(terminal_rows)" "$rows_before"
+color_after="$(background_color)"
+[[ "$color_after" != "$color_before" ]] || say_fail "The open terminal kept its color $color_before"
+screenshot 5a-terminal-nord
+
+press 'keystroke "," using command down'
+wait_for "Settings to open again" 50 settings_open
 press 'keystroke "w" using command down'
 wait_for "Cmd+W to close Settings" 50 settings_closed
 
 say_step "Flow 5b: Config persistence (hotkey + theme) across relaunch"
-write_config "hotkey = ctrl+alt+shift+g" "theme = Solarized Light"
+write_config "hotkey = ctrl+alt+shift+g" "theme = iTerm2 Solarized Light"
 pkill -x Fantasma 2>/dev/null || true
 wait_for "Fantasma to quit" 50 eval '[[ "$(count_processes)" == "0" ]]'
 sleep 1
 mark_log
+# Turns on "Keyboard navigation" in System Settings; cleanup puts it back.
+WAS_KEYBOARD_UI="$(defaults read -g AppleKeyboardUIMode 2>/dev/null || echo unset)"
+defaults write -g AppleKeyboardUIMode -int 2
 open "$APP_PATH"
 wait_for "the float after relaunch" 100 windows_are 1
 wait_until_armed
+background_is_light || say_fail "The saved light theme is not showing: $(background_color)"
 cfg_stderr="$E2E_WORK_DIR/show-config.stderr"
 reloaded_cfg="$("$BIN_PATH" +show-config 2>"$cfg_stderr")"
 [[ ! -s "$cfg_stderr" ]] || say_fail "+show-config wrote unexpected stderr: $(cat "$cfg_stderr")"
 grep -q "ctrl+alt+shift+g" <<< "$reloaded_cfg" || say_fail "Hotkey did not persist across relaunch"
-grep -q "Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
+grep -q "iTerm2 Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not persist across relaunch"
+
+say_step "Flow 5c: Pick a theme in Settings with only the keyboard"
+press 'keystroke "," using command down'
+wait_for "Settings to open" 50 settings_open
+# The theme button is the first Tab stop. macOS names the scroll area as the
+# focus until the button has been used, so its name is checked after the pick.
+press 'key code 48'
+sleep 0.5
+press 'key code 49'
+wait_for "the theme search to take the keyboard" 50 focus_is theme-search
+type_text "tokyonight"
+sleep 0.5
+press 'key code 125'
+press_return
+wait_for "focus to return to the theme button" 50 focus_is settings-theme
+screenshot 5c-keyboard
+press_return
+wait_for "Return to save and close Settings" 50 settings_closed
+config_has "theme = TokyoNight Day" || say_fail "The keyboard pick was not saved: $(cat "$CONFIG_PATH")"
+
+say_step "Flow 5d: A light and dark pair follows the Mac's appearance"
+WAS_DARK="$(system_events 'tell appearance preferences to return dark mode')"
+write_config "hotkey = ctrl+alt+shift+g" "theme_light = iTerm2 Solarized Light" "theme_dark = Nord"
+"$BIN_PATH" +reload-config
+set_dark_mode false
+show_float
+shell_pid="$(shell_output 'echo $$')"
+wait_for "the light theme" 50 background_is_light
+set_dark_mode true
+wait_for "the dark theme" 50 background_is_dark
+expect "shell after an appearance change" "$(shell_output 'echo $$')" "$shell_pid"
+press 'keystroke "," using command down'
+wait_for "Settings to open" 50 settings_open
+screenshot 5d-settings-dark
+set_dark_mode false
+sleep 1
+screenshot 5d-settings-light
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close Settings" 50 settings_closed
+show_float
 chord_g
 wait_for "the saved hotkey to hide the relaunched float" 50 windows_are 0
 
