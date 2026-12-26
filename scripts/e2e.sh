@@ -541,6 +541,13 @@ for route in focus_loss cmd_w hotkey cli settings; do
   show_float
   expect "shell after $route hid a running command" "$(shell_output 'echo $$')" "$kept_pid"
 done
+start_command "sleep 2; touch $E2E_WORK_DIR/done.unseen"
+hide_float
+wait_for "the command to finish out of sight" 100 test -e "$E2E_WORK_DIR/done.unseen"
+sleep 1
+"$BIN_PATH" +reload-config
+show_float
+expect "shell after a reload before its result was seen" "$(shell_output 'echo $$')" "$kept_pid"
 hide_float
 show_float
 new_pid="$(shell_output 'echo $$')"
@@ -579,6 +586,10 @@ status_label() { system_events 'tell process "Fantasma" to return value of attri
 status_label_is() { [[ "$(status_label)" == "$1" ]]; }
 show_float
 wait_for "the plain menu bar ghost" 30 status_label_is "Fantasma"
+mark_log
+start_command "sleep 3"
+wait_for "the watched command to end" 60 log_has "command finished: no notice"
+notices_are 0 || say_fail "A command in the focused float gave a notice"
 mark_log
 start_command "sleep 3"
 "$OSASC" -e 'tell application "Finder" to activate'
@@ -662,6 +673,11 @@ press 'key code 53'
 wait_for "Escape to cancel" 50 sheet_closed
 windows_are 2 || say_fail "Cancel closed the window"
 wait_for "the command to still be running" 30 title_is "fantasma — sleep"
+press 'keystroke "q" using command down'
+wait_for "a busy tiled window to hold up quitting" 50 windows_are 3
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 2
+wait_for "the command to outlive the quit question" 30 title_is "fantasma — sleep"
 press 'keystroke "w" using command down'
 wait_for "the question again" 50 sheet_open
 press_return
