@@ -104,7 +104,8 @@ private struct ThemeRow: View {
                     .frame(width: 28, height: 20)
                     .background(Color(themeHex: theme.background), in: RoundedRectangle(cornerRadius: 4))
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.separator))
-                Text(theme.name).lineLimit(1)
+                // The form row around the picker would make it grey.
+                Text(theme.name).lineLimit(1).foregroundStyle(Color.primary)
                 Spacer(minLength: 8)
                 HStack(spacing: 0) {
                     ForEach(1..<7) { index in

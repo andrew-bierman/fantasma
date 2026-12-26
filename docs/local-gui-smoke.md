@@ -274,7 +274,8 @@ For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) Q
   7. A theme picked in Settings, by pointer and by keyboard alone, is saved and
      recolors open terminals without restarting their shells.
   8. Hotkey and theme survive a relaunch, and a light/dark pair follows the
-     Mac's appearance. The script switches the appearance and puts it back.
+     Mac's appearance. The script switches the appearance and
+     keyboard navigation, and puts both back.
   9. The `Check for Updates…` menu item exists.
 
 - **Optional live distribution flags (Mac mini / clean macOS user):**
