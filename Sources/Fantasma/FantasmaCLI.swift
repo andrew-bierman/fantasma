@@ -680,6 +680,7 @@ enum FantasmaCLI {
             "menu_bar_icon = \(config.menuBarIcon)",
             "link_url = \(config.linkUrl)",
             "remember_frame = \(config.rememberFrame)",
+            "shell_integration = \(config.shellIntegration)",
         ]
         if let family = config.fontFamily { lines.append("font_family = \(family)") }
         if let light = config.themeLight { lines.append("theme_light = \(light)") }

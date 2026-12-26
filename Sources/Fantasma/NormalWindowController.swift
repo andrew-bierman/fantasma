@@ -156,7 +156,9 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
             shellPid: shellPid
         )
         shellPid = result.lockedShellPid
-        let title = BusyTitle.displayTitle(isBusy: result.isBusy, foregroundName: name)
+        let title = BusyTitle.displayTitle(
+            isBusy: result.isBusy, foregroundName: name, directory: surface.directory
+        )
         if window.title != title {
             window.title = title
         }

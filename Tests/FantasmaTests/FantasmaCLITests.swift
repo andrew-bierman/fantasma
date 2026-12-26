@@ -477,6 +477,7 @@ final class FantasmaCLITests: XCTestCase {
         XCTAssertTrue(output.contains("theme = Dracula"))
         XCTAssertTrue(output.contains("font_size = 13"))
         XCTAssertTrue(output.contains("padding = 8"))
+        XCTAssertTrue(output.contains("shell_integration = true"))
     }
 
     func testShowConfigInvalidAndUnknownKeysPrintsFallbackAndDiagnostics() throws {

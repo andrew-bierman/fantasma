@@ -17,6 +17,8 @@ final class TerminalSurface: NSObject {
     /// default the surface booted with.
     let fontZoom: FontZoom
     private(set) var shellHasExited = false
+    /// Last directory the shell reported (OSC 7).
+    private(set) var directory: String?
     /// Set before programmatic release so the close delegate does not route
     /// an expected teardown (clear-on-open dismissal, window close) to the
     /// quit path (KTD14 close-cause discipline).
@@ -48,6 +50,10 @@ final class TerminalSurface: NSObject {
         workingDirectory: String? = nil,
         commandOverride: String? = nil
     ) {
+        let command = commandOverride ?? config.command
+        let loadsZshIntegration = Self.loadsZshIntegration(
+            enabled: config.shellIntegration, command: command, loginShell: Self.loginShellPath()
+        )
         let theme = TerminalSurface.cachedTheme(named: TerminalSurface.effectiveThemeName(for: config))
         controller = TerminalController(
             configSource: .none,
@@ -68,6 +74,12 @@ final class TerminalSurface: NSObject {
                 builder.withCustom("clipboard-write", "allow")
                 builder.withCustom("clipboard-paste-protection", "false")
                 builder.withCustom("copy-on-select", config.copyOnSelect ? "true" : "false")
+                if loadsZshIntegration {
+                    // The engine guesses the shell from the command's first word,
+                    // which is always /bin/sh here (see surfaceCommand).
+                    builder.withCustom("shell-integration", "zsh")
+                    builder.withCustom("shell-integration-features", "no-cursor")
+                }
             }
         )
         terminalView = TerminalView(frame: frame)
@@ -83,7 +95,7 @@ final class TerminalSurface: NSObject {
             // no directory was carried over from a live surface.
             workingDirectory: workingDirectory ?? NSHomeDirectory(),
             envVars: Self.surfaceEnvironment(),
-            command: Self.surfaceCommand(custom: commandOverride ?? config.command)
+            command: Self.surfaceCommand(custom: command)
         )
         terminalView.controller = controller
     }
@@ -148,6 +160,13 @@ final class TerminalSurface: NSObject {
         let built = ThemeCatalog.bundled.resolve(name).toTerminalTheme()
         themeCache[name] = built
         return built
+    }
+
+    /// A custom command may never reach a prompt, so only a plain zsh gets it.
+    nonisolated static func loadsZshIntegration(enabled: Bool, command: String?, loginShell: String) -> Bool {
+        enabled
+            && (command ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (loginShell as NSString).lastPathComponent == "zsh"
     }
 
     static func surfaceCommand(custom: String?, loginShell: String = loginShellPath()) -> String {
@@ -242,6 +261,7 @@ extension TerminalSurface: TerminalSurfaceBellDelegate {
 extension TerminalSurface: TerminalSurfacePwdDelegate {
     func terminalDidChangeWorkingDirectory(_ path: String) {
         guard !isTearingDown else { return }
+        directory = path
         onWorkingDirectoryChange?(path)
     }
 }

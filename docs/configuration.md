@@ -15,7 +15,8 @@ in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
 (`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
-`window-padding-y`, `copy-on-select`, `font-family`, and `command`. Unknown
+`window-padding-y`, `copy-on-select`, `font-family`, `command`, and
+`shell-integration = none`. Unknown
 Ghostty directives are ignored, and `fantasma.conf` values win.
 
 Changes apply on relaunch, or run `fantasma +reload-config`. The float's last
@@ -40,6 +41,7 @@ explicit `float_*` config values always win over it.
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
+| `shell_integration` | `true` | Starts zsh with directory and prompt reporting: new terminals open where you last were, idle windows show their folder, and ⌘↑ / ⌘↓ jump between prompts. Your own zsh files run as usual. Has no effect with a custom `command` or another shell |
 | `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
 ## CLI overrides
@@ -53,6 +55,17 @@ explicit `float_*` config values always win over it.
   override the next float summon's size or position in points (for example,
   `fantasma +toggle-float --width 500 --height 320 --x 100 --y 80`). Interactive
   resizing enforces a minimum float size of `320×180` points.
+
+## Shell integration in bash
+
+Fantasma sets up zsh by itself. With bash as your login shell, load the
+engine's script from the end of `~/.bash_profile`:
+
+```bash
+if [ -n "$GHOSTTY_RESOURCES_DIR" ]; then
+  source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
+fi
+```
 
 ## Known engine limits
 

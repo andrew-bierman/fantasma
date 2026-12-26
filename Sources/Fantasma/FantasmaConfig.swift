@@ -29,6 +29,9 @@ struct FantasmaConfig: Equatable {
     /// Optional command to run instead of the user's login shell (Ghostty
     /// `command` directive).
     var command: String? = nil
+    /// Loads the engine's zsh integration, which reports the directory and
+    /// marks prompts. Other shells are left alone.
+    var shellIntegration = true
 }
 
 struct ConfigDiagnostic: Equatable {
@@ -141,6 +144,8 @@ enum FantasmaConfigLoader {
         # remember_frame = true
         # Custom command to run instead of the default login shell
         # command = /bin/zsh
+        # Set to false to start zsh without Fantasma's directory and prompt reporting
+        # shell_integration = true
         """
     }
 
@@ -418,6 +423,9 @@ enum FantasmaConfigLoader {
                 values["theme_dark"] = dark
             }
         }
+        if ghosttyValues["shell_integration"]?.lowercased() == "none" {
+            values["shell_integration"] = "false"
+        }
         if let rawCommand = ghosttyValues["command"],
            let command = normalizeGhosttyCommand(rawCommand) {
             values["command"] = command
@@ -514,6 +522,7 @@ enum FantasmaConfigLoader {
         "link_url",
         "remember_frame",
         "command",
+        "shell_integration",
     ]
 
     /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
@@ -555,7 +564,8 @@ enum FantasmaConfigLoader {
             return positiveInt(value, minimum: minimumFloatHeight) != nil
         case "float_x", "float_y":
             return Int(value) != nil
-        case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame":
+        case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame",
+             "shell_integration":
             return bool(value) != nil
         case "hotkey":
             if case .invalid = HotkeyParser.parse(value) {
@@ -835,6 +845,9 @@ enum FantasmaConfigLoader {
         }
         if let remember = bool(values["remember_frame"]) {
             config.rememberFrame = remember
+        }
+        if let integration = bool(values["shell_integration"]) {
+            config.shellIntegration = integration
         }
         if let command = values["command"]?.trimmingCharacters(in: .whitespaces), !command.isEmpty {
             config.command = command

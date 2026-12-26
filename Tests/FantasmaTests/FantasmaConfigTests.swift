@@ -662,6 +662,35 @@ final class FantasmaConfigTests: XCTestCase {
         XCTAssertNil(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: emptyPrefix).command)
     }
 
+    func testShellIntegrationDefaultsOnAndImportsGhosttyNone() {
+        XCTAssertTrue(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: missingPath()).shellIntegration)
+        XCTAssertFalse(
+            FantasmaConfigLoader.load(path: writeTemp("shell_integration = false"), ghosttyPath: missingPath())
+                .shellIntegration
+        )
+        let none = writeTemp("shell-integration = none")
+        XCTAssertFalse(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: none).shellIntegration)
+        XCTAssertTrue(
+            FantasmaConfigLoader.load(path: writeTemp("shell_integration = true"), ghosttyPath: none).shellIntegration
+        )
+        for other in ["detect", "zsh", "fish"] {
+            let ghostty = writeTemp("shell-integration = \(other)")
+            XCTAssertTrue(FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: ghostty).shellIntegration, other)
+        }
+    }
+
+    func testOnlyAPlainZshLoadsTheIntegration() {
+        func loads(_ enabled: Bool = true, _ command: String? = nil, _ shell: String = "/bin/zsh") -> Bool {
+            TerminalSurface.loadsZshIntegration(enabled: enabled, command: command, loginShell: shell)
+        }
+        XCTAssertTrue(loads())
+        XCTAssertTrue(loads(true, "  "))
+        XCTAssertTrue(loads(true, nil, "/opt/homebrew/bin/zsh"))
+        XCTAssertFalse(loads(false))
+        XCTAssertFalse(loads(true, "tmux attach"))
+        XCTAssertFalse(loads(true, nil, "/bin/bash"))
+    }
+
     func testGhosttyThemePairImportAndFantasmaOverrides() {
         let lightDark = writeTemp("theme = light:Solarized Light,dark:Solarized Dark\n")
         let fromLightDark = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: lightDark)

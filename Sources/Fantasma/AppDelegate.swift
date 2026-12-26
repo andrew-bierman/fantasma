@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || current.fontFamily != previous.fontFamily
             || current.copyOnSelect != previous.copyOnSelect
             || current.linkUrl != previous.linkUrl
+            || current.shellIntegration != previous.shellIntegration
             || (!hasCommandOverride && current.command != previous.command)
     }
 
@@ -939,6 +940,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: commandOverride ?? launchCommandOverride
         )
         trackWorkingDirectory(of: controller.surface)
+        // The shell can report its directory before the window becomes key.
+        cwdTracker.activate(ObjectIdentifier(controller.surface))
         controller.onClosed = { [weak self] finished in
             guard let self else { return }
             self.normalWindows.removeAll { $0 === finished }
