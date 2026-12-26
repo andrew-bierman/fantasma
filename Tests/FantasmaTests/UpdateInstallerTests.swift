@@ -1040,6 +1040,32 @@ final class UpdateInstallerTests: XCTestCase {
         }
     }
 
+    /// The archive check refuses symlinks, so the folder is swapped for one after extraction.
+    func testStageRejectsALinkInPlaceOfTheExtractedFolder() async throws {
+        let dir = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let fixture = try makeStageFixture(in: dir)
+        do {
+            _ = try await UpdateInstaller.stage(
+                fixture.release, beside: fixture.installed, download: fixture.download
+            ) { executable, arguments, failure in
+                try UpdateInstaller.run(executable, arguments, failure: failure)
+                guard executable == "/usr/bin/ditto" else { return }
+                let extracted = URL(fileURLWithPath: try XCTUnwrap(arguments.last))
+                    .appendingPathComponent("Fantasma-0.4.28")
+                let moved = dir.appendingPathComponent("moved")
+                try FileManager.default.moveItem(at: extracted, to: moved)
+                try FileManager.default.createSymbolicLink(at: extracted, withDestinationURL: moved)
+            }
+            XCTFail("expected stage to fail")
+        } catch {
+            XCTAssertEqual(
+                error.localizedDescription, "The app bundle must be a directory, not a symbolic link or file."
+            )
+        }
+        try assertNothingStaged(in: dir, installed: fixture.installed)
+    }
+
     func testStageRejectsAnUnofficialURLWithoutDownloading() async throws {
         let dir = try makeTempDirectory()
         defer { try? FileManager.default.removeItem(at: dir) }
