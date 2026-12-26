@@ -399,16 +399,6 @@ focused_id() {
 }
 focus_is() { [[ "$(focused_id)" == "$1" ]]; }
 
-tab_to() {
-  local _
-  for _ in $(seq 1 40); do
-    if focus_is "$1"; then return; fi
-    press 'key code 48'
-    sleep 0.1
-  done
-  say_fail "Tab never reached $1"
-}
-
 # The color, as rrggbb, just inside the bottom right corner of the front window.
 background_color() {
   local shot="$E2E_WORK_DIR/pixel" x y w h
@@ -610,14 +600,17 @@ grep -q "iTerm2 Solarized Light" <<< "$reloaded_cfg" || say_fail "Theme did not 
 say_step "Flow 5c: Pick a theme in Settings with only the keyboard"
 press 'keystroke "," using command down'
 wait_for "Settings to open" 50 settings_open
-tab_to settings-theme
+# The theme button is the first Tab stop. macOS names the scroll area as the
+# focus until the button has been used, so its name is checked after the pick.
+press 'key code 48'
+sleep 0.5
 press 'key code 49'
 wait_for "the theme search to take the keyboard" 50 focus_is theme-search
 type_text "tokyonight"
 sleep 0.5
 press 'key code 125'
 press_return
-sleep 0.5
+wait_for "focus to return to the theme button" 50 focus_is settings-theme
 screenshot 5c-keyboard
 press_return
 wait_for "Return to save and close Settings" 50 settings_closed
