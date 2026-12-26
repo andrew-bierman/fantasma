@@ -271,8 +271,11 @@ For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) Q
      accepts typing without a click.
   5. The next float and the next tiled window open in the last directory.
   6. Find keeps its word out of the shell; zoom changes the grid and resets.
-  7. `Cmd+,` opens Settings; hotkey and theme survive a relaunch.
-  8. The `Check for Updates…` menu item exists.
+  7. A theme picked in Settings, by pointer and by keyboard alone, is saved and
+     recolors open terminals without restarting their shells.
+  8. Hotkey and theme survive a relaunch, and a light/dark pair follows the
+     Mac's appearance. The script switches the appearance and puts it back.
+  9. The `Check for Updates…` menu item exists.
 
 - **Optional live distribution flags (Mac mini / clean macOS user):**
   - `--require-notarized`: enforce `spctl -a -vv` Gatekeeper acceptance on a signed/notarized candidate.
