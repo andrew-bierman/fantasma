@@ -20,6 +20,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updateCheckInFlight = false
     private var reopenTimestamp: TimeInterval?
     private var isQuitting = false
+    private var isAskingToQuit = false
+    /// A command was running when the float was hidden, and the float has not
+    /// been shown since.
+    private var floatHasUnseenOutput = false
+    /// A long command ended in the hidden float; the menu-bar ghost shows a dot.
+    private var floatHasFinishedCommand = false {
+        didSet { if floatHasFinishedCommand != oldValue { updateStatusIcon() } }
+    }
+    private lazy var finishNotifier = FinishNotifier(
+        center: SystemNoticeCenter { [weak self] id in self?.bringForward(terminal: id) },
+        ringBell: { TerminalSurface.ringBell() }
+    )
     private var normalWindows: [NormalWindowController] = []
     private let pinned: Bool
     private let launchCommandOverride: String?
@@ -94,6 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             || current.fontFamily != previous.fontFamily
             || current.copyOnSelect != previous.copyOnSelect
             || current.linkUrl != previous.linkUrl
+            || current.shellIntegration != previous.shellIntegration
             || (!hasCommandOverride && current.command != previous.command)
     }
 
@@ -164,11 +177,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Matches plain Cmd shortcuts while ignoring `.function` and `.capsLock`
     /// flags and case-folding `charactersIgnoringModifiers` so shortcuts keep
-    /// working with Caps Lock active.
+    /// working with Caps Lock active. Cmd+N and Cmd+Q are matched here, not left
+    /// to the menu bar: the engine binds both and would take them first.
     nonisolated static func commandShortcutAction(
         charactersIgnoringModifiers: String?,
-        modifierFlags: NSEvent.ModifierFlags,
-        isFloat: Bool
+        modifierFlags: NSEvent.ModifierFlags
     ) -> CommandShortcutAction? {
         let flags = modifierFlags
             .intersection(.deviceIndependentFlagsMask)
@@ -178,13 +191,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case "f":
             return .toggleFind
         case "n":
-            return isFloat ? .newNormalWindow : nil
+            return .newNormalWindow
         case "w":
             return .closeWindow
         case ",":
             return .openSettings
         case "q":
-            return isFloat ? .quit : nil
+            return .quit
         default:
             return nil
         }
@@ -303,8 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
             guard let action = Self.commandShortcutAction(
                 charactersIgnoringModifiers: event.charactersIgnoringModifiers,
-                modifierFlags: event.modifierFlags,
-                isFloat: isFloat
+                modifierFlags: event.modifierFlags
             ) else {
                 return event
             }
@@ -321,7 +333,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if isFloat {
                     self.hide()
                 } else {
-                    normal?.close()
+                    normal?.requestClose()
                 }
             case .openSettings:
                 self.openSettings(nil)
@@ -451,10 +463,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        if let button = item.button {
-            button.image = MenuBarGhost.makeImage()
-            button.setAccessibilityLabel("Fantasma")
-        }
         let menu = NSMenu()
         let toggleItem = NSMenuItem(title: "Show/Hide Float", action: #selector(toggleFloatFromMenu(_:)), keyEquivalent: "")
         toggleItem.target = self
@@ -475,6 +483,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(quitItem)
         item.menu = menu
         statusItem = item
+        updateStatusIcon()
+    }
+
+    private func updateStatusIcon() {
+        guard let button = statusItem?.button else { return }
+        button.image = MenuBarGhost.makeImage(dot: floatHasFinishedCommand)
+        button.setAccessibilityLabel(floatHasFinishedCommand ? "Fantasma, a command finished" : "Fantasma")
     }
 
     @objc private func toggleFloatFromMenu(_ sender: Any?) {
@@ -641,6 +656,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerGlobalHotkey()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An ended float shell and an installed update have both decided already.
+        guard !isQuitting, !handedOffToUpdate else { return .terminateNow }
+        guard !isAskingToQuit else { return .terminateCancel }
+        let surfaces = [surface].compactMap { $0 } + normalWindows.map(\.surface)
+        let running = surfaces.map { $0.sampleForeground() }.filter(\.isRunningCommand)
+        guard !running.isEmpty else { return .terminateNow }
+        isAskingToQuit = true
+        // The float must neither fight the question for focus nor hide behind it.
+        cancelSummonTimers()
+        let alert = ForegroundActivity.stopAlert(
+            question: "Quit Fantasma?", action: "Quit", names: running.map(\.name)
+        )
+        sender.activate(ignoringOtherApps: true)
+        Task {
+            let quit = await Self.confirm(alert)
+            isAskingToQuit = false
+            sender.reply(toApplicationShouldTerminate: quit)
+            if !quit, window?.isVisible == true { show() }
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
         ipcServer?.stop()
@@ -683,7 +721,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func focusLost(_ notification: Notification) {
-        guard !pinned else { return }
+        guard !pinned, !isAskingToQuit else { return }
         switch gate.focusLost() {
         case .hide:
             fantasmaLog("focus lost → hide")
@@ -703,7 +741,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // activation alone leaves the app active with no visible window
         // and dead input. Ignore activation during our own hide path or
         // when a normal tiled window is already visible.
-        guard !pinned, !isQuitting, settingsWindow?.isVisible != true, let window else { return }
+        guard !pinned, !isQuitting, !isAskingToQuit, settingsWindow?.isVisible != true, let window else { return }
         if !window.isVisible {
             guard !normalWindows.contains(where: { $0.window.isVisible }) else { return }
             show()
@@ -865,10 +903,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hard rule: live shells survive a reload. New windows already read
         // `config` at creation, so every future surface picks up the new
         // values with no further work. Theme changes apply in place above;
-        // the one safe full rebuild is the float's surface under clear_on_open
-        // — that shell dies on the next hide anyway, so rebuilding it now
-        // honors font/padding/link/command changes immediately.
-        guard config.clearOnOpen, let window else { return failure }
+        // the one safe full rebuild is an idle float's surface under
+        // clear_on_open — that shell dies on the next hide anyway, so
+        // rebuilding it now honors font/padding/link/command changes
+        // immediately. A busy float picks them up after that hide.
+        guard let window, mayReleaseFloatSurface() else { return failure }
         if !window.isVisible {
             releaseFloatSurface()
             return failure
@@ -878,12 +917,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             current: config,
             hasCommandOverride: launchCommandOverride != nil
         )
-        guard needsRebuild, let surface else { return failure }
-        findBar?.close()
-        findBar = nil
-        cwdTracker.remove(ObjectIdentifier(surface))
-        surface.teardown()
-        self.surface = nil
+        guard needsRebuild, surface != nil else { return failure }
+        releaseFloatSurface()
         attachSurface(to: window, frame: NSRect(origin: .zero, size: window.frame.size))
         // Re-anchor input only when the float already owns it; never steal
         // focus from another app because a config file changed.
@@ -939,6 +974,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: commandOverride ?? launchCommandOverride
         )
         trackWorkingDirectory(of: controller.surface)
+        trackFinishedCommands(of: controller.surface)
+        // The shell can report its directory before the window becomes key.
+        cwdTracker.activate(ObjectIdentifier(controller.surface))
         controller.onClosed = { [weak self] finished in
             guard let self else { return }
             self.normalWindows.removeAll { $0 === finished }
@@ -990,10 +1028,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the float's shell may end now. Everything short of quitting
+    /// and an exited shell asks this before `releaseFloatSurface()`.
+    private func mayReleaseFloatSurface() -> Bool {
+        ForegroundActivity.mayReleaseFloat(
+            requested: config.clearOnOpen,
+            isRunningCommand: surface?.sampleForeground().isRunningCommand == true,
+            hasUnseenOutput: floatHasUnseenOutput
+        )
+    }
+
     /// Ends the float's shell and drops its views; the next summon attaches
     /// a fresh surface.
     private func releaseFloatSurface() {
         guard let surface else { return }
+        floatHasUnseenOutput = false
+        floatHasFinishedCommand = false
         findBar?.close()
         findBar = nil
         cwdTracker.remove(ObjectIdentifier(surface))
@@ -1038,6 +1088,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             commandOverride: launchCommandOverride
         )
         trackWorkingDirectory(of: surface)
+        trackFinishedCommands(of: surface)
         surface.onShellExit = { [weak self, weak surface] in
             guard let surface else { return }
             self?.floatShellExited(surface)
@@ -1111,6 +1162,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    private func trackFinishedCommands(of surface: TerminalSurface) {
+        surface.onCommandFinished = { [weak self, weak surface] exitCode, seconds in
+            guard let self, let surface else { return }
+            self.commandFinished(in: surface, exitCode: exitCode, seconds: seconds)
+        }
+    }
+
+    private func commandFinished(in terminal: TerminalSurface, exitCode: Int?, seconds: Double) {
+        let isFocused = NSApp.isActive && terminal.terminalView.window?.isKeyWindow == true
+        let notice = FinishNotice.decide(
+            exitCode: exitCode, seconds: seconds, notifyAfter: config.notifyAfter, isFocused: isFocused
+        )
+        fantasmaLog("command finished: \(notice?.title ?? "no notice")")
+        guard let notice else { return }
+        if terminal === surface, window?.isVisible != true { floatHasFinishedCommand = true }
+        let folder = terminal.directory.map { ($0 as NSString).lastPathComponent } ?? ""
+        Task { await finishNotifier.send(notice, folder: folder, id: terminal.id) }
+    }
+
+    /// Shows the terminal a clicked notice came from; one that has closed since
+    /// is ignored.
+    func bringForward(terminal id: String) {
+        if surface?.id == id {
+            if window?.isVisible == true { activateAttempt() } else { show() }
+        } else if let controller = normalWindows.first(where: { $0.surface.id == id }) {
+            // Clicking activates the app, which may have summoned the float.
+            if !pinned, window?.isVisible == true { hide() }
+            controller.window.deminiaturize(nil)
+            controller.window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     private var preOneShotFrame: NSRect?
 
     @objc private func screenParametersDidChange(_ notification: Notification) {
@@ -1161,7 +1245,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func show(oneShotFrame: FloatFrameState? = nil) {
-        guard let window else { return }
+        guard !isAskingToQuit, let window else { return }
         summonGeneration &+= 1
         let generation = summonGeneration
         gate.showRequested()
@@ -1288,6 +1372,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let window = self.window else { return }
             if self.gate.holdElapsed(isActive: NSApp.isActive, isKey: window.isKeyWindow) {
                 fantasmaLog("armed")
+                // Only now has anyone seen it: a float that flashes by keeps its shell.
+                self.floatHasUnseenOutput = false
+                self.floatHasFinishedCommand = false
             } else {
                 fantasmaLog("focus lost mid-hold — re-attempting")
                 self.activateAttempt(generation: generation)
@@ -1380,10 +1467,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             preOneShotFrame = nil
             window.setFrame(restoreFrame, display: false)
         }
-        // clear_on_open (R17): the shell dies here by design; the surface's
+        // clear_on_open (R17): an idle shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
-        if config.clearOnOpen {
+        let isRunningCommand = surface?.sampleForeground().isRunningCommand == true
+        floatHasUnseenOutput = floatHasUnseenOutput || isRunningCommand
+        if mayReleaseFloatSurface() {
             releaseFloatSurface()
+        } else if isRunningCommand {
+            fantasmaLog("hide: kept the terminal, a command is running")
         }
         downgradeToAccessoryIfAppropriate()
     }

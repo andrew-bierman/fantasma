@@ -176,104 +176,56 @@ final class SummonGateTests: XCTestCase {
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "F",
-                modifierFlags: [.command, .capsLock],
-                isFloat: true
+                modifierFlags: [.command, .capsLock]
             ),
             .toggleFind
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "N",
-                modifierFlags: [.command, .capsLock],
-                isFloat: true
+                modifierFlags: [.command, .capsLock]
             ),
             .newNormalWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "W",
-                modifierFlags: [.command, .capsLock],
-                isFloat: true
+                modifierFlags: [.command, .capsLock]
             ),
             .closeWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "Q",
-                modifierFlags: [.command, .capsLock],
-                isFloat: true
+                modifierFlags: [.command, .capsLock]
             ),
             .quit
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: ",",
-                modifierFlags: [.command, .capsLock, .function],
-                isFloat: true
+                modifierFlags: [.command, .capsLock, .function]
             ),
             .openSettings
-        )
-
-        // Normal windows match F/W/, with Caps Lock but leave N/Q for the menu bar.
-        XCTAssertEqual(
-            AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "F",
-                modifierFlags: [.command, .capsLock],
-                isFloat: false
-            ),
-            .toggleFind
-        )
-        XCTAssertEqual(
-            AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "W",
-                modifierFlags: [.command, .capsLock],
-                isFloat: false
-            ),
-            .closeWindow
-        )
-        XCTAssertEqual(
-            AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: ",",
-                modifierFlags: [.command, .capsLock],
-                isFloat: false
-            ),
-            .openSettings
-        )
-        XCTAssertNil(
-            AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "N",
-                modifierFlags: [.command, .capsLock],
-                isFloat: false
-            )
-        )
-        XCTAssertNil(
-            AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "Q",
-                modifierFlags: [.command, .capsLock],
-                isFloat: false
-            )
         )
 
         // Extra modifiers (Shift, Option, Control) are rejected.
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "F",
-                modifierFlags: [.command, .shift],
-                isFloat: true
+                modifierFlags: [.command, .shift]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "w",
-                modifierFlags: [.command, .option],
-                isFloat: true
+                modifierFlags: [.command, .option]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
                 charactersIgnoringModifiers: "w",
-                modifierFlags: [.command, .control],
-                isFloat: true
+                modifierFlags: [.command, .control]
             )
         )
     }

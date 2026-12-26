@@ -272,6 +272,7 @@ final class AppLifecycleTests: XCTestCase {
         XCTAssertTrue(needsRebuild { $0.fontFamily = "Menlo" })
         XCTAssertTrue(needsRebuild { $0.copyOnSelect.toggle() })
         XCTAssertTrue(needsRebuild { $0.linkUrl.toggle() })
+        XCTAssertTrue(needsRebuild { $0.shellIntegration.toggle() })
         XCTAssertTrue(needsRebuild { $0.command = "htop" })
     }
 

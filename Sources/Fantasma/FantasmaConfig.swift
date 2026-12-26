@@ -29,6 +29,11 @@ struct FantasmaConfig: Equatable {
     /// Optional command to run instead of the user's login shell (Ghostty
     /// `command` directive).
     var command: String? = nil
+    /// Loads the engine's zsh integration, which reports the directory and
+    /// marks prompts. Other shells are left alone.
+    var shellIntegration = true
+    /// Seconds a command must run before its end is announced; 0 is never.
+    var notifyAfter = 10
 }
 
 struct ConfigDiagnostic: Equatable {
@@ -117,7 +122,8 @@ enum FantasmaConfigLoader {
         # Window padding in points (whole number, at least 0)
         # padding = 8
 
-        # Set to false to keep the float's shell alive when hidden
+        # Set to false to keep an idle float's shell when hidden (a running
+        # command is always kept)
         # clear_on_open = true
         # Copy selections to the clipboard automatically
         # copy_on_select = true
@@ -141,6 +147,11 @@ enum FantasmaConfigLoader {
         # remember_frame = true
         # Custom command to run instead of the default login shell
         # command = /bin/zsh
+        # Set to false to start zsh without Fantasma's directory and prompt reporting
+        # shell_integration = true
+        # Notify when a command that ran this many seconds ends while you are
+        # elsewhere (0 turns it off)
+        # notify_after = 10
         """
     }
 
@@ -418,6 +429,9 @@ enum FantasmaConfigLoader {
                 values["theme_dark"] = dark
             }
         }
+        if ghosttyValues["shell_integration"]?.lowercased() == "none" {
+            values["shell_integration"] = "false"
+        }
         if let rawCommand = ghosttyValues["command"],
            let command = normalizeGhosttyCommand(rawCommand) {
             values["command"] = command
@@ -514,6 +528,8 @@ enum FantasmaConfigLoader {
         "link_url",
         "remember_frame",
         "command",
+        "shell_integration",
+        "notify_after",
     ]
 
     /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
@@ -547,7 +563,7 @@ enum FantasmaConfigLoader {
         switch key {
         case "font_size":
             return positiveInt(value, minimum: 1) != nil
-        case "padding":
+        case "padding", "notify_after":
             return nonNegativeInt(value) != nil
         case "float_width":
             return positiveInt(value, minimum: minimumFloatWidth) != nil
@@ -555,7 +571,8 @@ enum FantasmaConfigLoader {
             return positiveInt(value, minimum: minimumFloatHeight) != nil
         case "float_x", "float_y":
             return Int(value) != nil
-        case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame":
+        case "clear_on_open", "copy_on_select", "normal_title_bar", "menu_bar_icon", "link_url", "remember_frame",
+             "shell_integration":
             return bool(value) != nil
         case "hotkey":
             if case .invalid = HotkeyParser.parse(value) {
@@ -835,6 +852,12 @@ enum FantasmaConfigLoader {
         }
         if let remember = bool(values["remember_frame"]) {
             config.rememberFrame = remember
+        }
+        if let integration = bool(values["shell_integration"]) {
+            config.shellIntegration = integration
+        }
+        if let seconds = nonNegativeInt(values["notify_after"]) {
+            config.notifyAfter = seconds
         }
         if let command = values["command"]?.trimmingCharacters(in: .whitespaces), !command.isEmpty {
             config.command = command

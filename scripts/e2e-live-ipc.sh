@@ -22,6 +22,9 @@ fi
 BIN="$1/Contents/MacOS/Fantasma"
 [[ -x "$BIN" ]] || { echo "Executable not found at $BIN" >&2; exit 1; }
 
+[[ "$(dscl . -read "/Users/$(id -un)" UserShell)" == */zsh ]] || \
+  { echo "This check needs zsh as your login shell" >&2; exit 2; }
+
 # The app may ask LaunchServices to reopen its own bundle, which could reach
 # another running copy. -a: BSD pgrep skips its own ancestors otherwise.
 fantasma_pids() { pgrep -a -x -U "$(id -u)" Fantasma 2>/dev/null | tr '\n' ' ' || true; }
@@ -119,7 +122,7 @@ expect_cli() {
 app_alive() { kill -0 "$APP_PID" 2>/dev/null; }
 
 launch_app() {
-  env HOME="$WORK" CFFIXED_USER_HOME="$WORK" "$BIN" >>"$APP_LOG" 2>&1 </dev/null &
+  env HOME="$WORK" CFFIXED_USER_HOME="$WORK" ZDOTDIR="$ZSH_DIR" "$BIN" >>"$APP_LOG" 2>&1 </dev/null &
   APP_PID=$!
   track "$APP_PID"
   local attempt
@@ -145,6 +148,13 @@ mkdir -p "${CONFIG%/*}"
 # No global hotkey: it could collide with the session's own.
 printf 'hotkey =\nfont_size = 37\n' > "$CONFIG"
 
+ZSH_DIR="$WORK/zsh files"
+mkdir -p "$ZSH_DIR"
+cat > "$ZSH_DIR/.zshrc" <<ZSHEOF
+print -rl -- "\$ZDOTDIR" "\$PWD" "\${precmd_functions[(r)_ghostty_*]}" > '$WORK/zshrc-ran.part'
+mv '$WORK/zshrc-ran.part' '$WORK/zshrc-ran'
+ZSHEOF
+
 say_step "Isolation: the binary reads the temporary home"
 expect_cli 0 +show-config
 grep -qx "font_size = 37" <<< "$OUT" || say_fail "+show-config did not read the isolated config: $OUT"
@@ -156,6 +166,18 @@ launch_app
 [[ "$(stat -f %Lp "$SOCKET")" == "600" ]] || say_fail "Socket mode is $(stat -f %Lp "$SOCKET"), expected 600"
 [[ "$(stat -f %Lp "$SOCKET_DIR")" == "700" ]] || \
   say_fail "Socket directory mode is $(stat -f %Lp "$SOCKET_DIR"), expected 700"
+
+say_step "Your own zsh files run, with the integration loaded beside them"
+for _ in $(seq 1 60); do
+  [[ ! -e "$WORK/zshrc-ran" ]] || break
+  sleep 0.5
+done
+[[ -e "$WORK/zshrc-ran" ]] || say_fail "The .zshrc in ZDOTDIR did not run"
+{ read -r zdotdir; read -r shell_dir; read -r integration || true; } < "$WORK/zshrc-ran"
+[[ "$zdotdir" == "$ZSH_DIR" ]] || say_fail "ZDOTDIR is '$zdotdir' inside the shell, expected '$ZSH_DIR'"
+[[ "$(cd "$shell_dir" && pwd -P)" == "$(cd "$WORK" && pwd -P)" ]] || \
+  say_fail "The first shell started in '$shell_dir', expected '$WORK'"
+[[ -n "$integration" ]] || say_fail "The zsh integration was not loaded"
 
 say_step "Actions are accepted"
 for args in "+reload-config" "+toggle-float" "+toggle-float" "+new-window" \

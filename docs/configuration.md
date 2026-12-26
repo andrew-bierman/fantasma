@@ -15,7 +15,8 @@ in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
 (`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
-`window-padding-y`, `copy-on-select`, `font-family`, and `command`. Unknown
+`window-padding-y`, `copy-on-select`, `font-family`, `command`, and
+`shell-integration = none`. Unknown
 Ghostty directives are ignored, and `fantasma.conf` values win.
 
 Changes apply on relaunch, or run `fantasma +reload-config`. The float's last
@@ -31,7 +32,7 @@ explicit `float_*` config values always win over it.
 | `font_size` | `13` | Terminal font size (integer ≥ 1) |
 | `font_family` | *(engine default)* | Monospace family name |
 | `padding` | `8` | Window padding in points (integer ≥ 0) |
-| `clear_on_open` | `true` | `true`: dismissing the float ends its shell; `false`: the shell survives hide/show |
+| `clear_on_open` | `true` | `true`: hiding an idle float ends its shell, so the next one starts clean; `false`: the shell survives hide/show. The command you are running is never stopped: the float keeps it until it is done and you have seen the result. Background jobs (`&` or `Ctrl+Z`) end with the shell. A float with a custom `command` always follows this setting |
 | `copy_on_select` | `true` | Copy selections to the clipboard as you make them |
 | `link_url` | `true` | Open clicked links (allowlisted schemes only: `http`, `https`, `mailto`) |
 | `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave` (`cmd`/`ctrl`/`alt`/`shift` + a key). Re-registers live on `+reload-config` |
@@ -40,6 +41,8 @@ explicit `float_*` config values always win over it.
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
 | `normal_title_bar` | `true` | `false` hides tiled windows' title bar |
 | `menu_bar_icon` | `true` | `false` hides the Fantasma menu bar icon; applies live on `+reload-config` |
+| `shell_integration` | `true` | Starts zsh with directory and prompt reporting: new terminals open where you last were, idle windows show their folder, and ⌘↑ / ⌘↓ jump between prompts. Your own zsh files run as usual. Has no effect with a custom `command` or another shell |
+| `notify_after` | `10` | Seconds a command must run before Fantasma tells you it ended while its terminal was not focused. `0` turns this off. Needs `shell_integration`; macOS asks for permission at the first notice, and the bell is used if you decline. Click the notice to return to that terminal |
 | `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
 ## CLI overrides
@@ -53,6 +56,17 @@ explicit `float_*` config values always win over it.
   override the next float summon's size or position in points (for example,
   `fantasma +toggle-float --width 500 --height 320 --x 100 --y 80`). Interactive
   resizing enforces a minimum float size of `320×180` points.
+
+## Shell integration in bash
+
+Fantasma sets up zsh by itself. With bash as your login shell, load the
+engine's script from the end of `~/.bash_profile`:
+
+```bash
+if [ -n "$GHOSTTY_RESOURCES_DIR" ]; then
+  source "$GHOSTTY_RESOURCES_DIR/shell-integration/bash/ghostty.bash"
+fi
+```
 
 ## Known engine limits
 

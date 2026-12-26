@@ -16,7 +16,12 @@ final class TerminalSurface: NSObject {
     /// Font zoom state for this surface (⌘=/⌘+/⌘−/⌘0); 0 is the config
     /// default the surface booted with.
     let fontZoom: FontZoom
+    /// Names this terminal in a notification.
+    let id = UUID().uuidString
     private(set) var shellHasExited = false
+    private var activity: ForegroundActivity
+    /// Last directory the shell reported (OSC 7).
+    private(set) var directory: String?
     /// Set before programmatic release so the close delegate does not route
     /// an expected teardown (clear-on-open dismissal, window close) to the
     /// quit path (KTD14 close-cause discipline).
@@ -28,6 +33,8 @@ final class TerminalSurface: NSObject {
     /// the shared LastWorkingDirectory tracker so later summons and new
     /// windows can spawn where this surface last was.
     var onWorkingDirectoryChange: ((String) -> Void)?
+    /// Exit code (nil when unknown) and run time in seconds.
+    var onCommandFinished: ((Int?, Double) -> Void)?
 
     /// The `link_url` gate, captured at surface creation like the other
     /// engine-side settings: false keeps links rendered (that lives in the
@@ -48,6 +55,10 @@ final class TerminalSurface: NSObject {
         workingDirectory: String? = nil,
         commandOverride: String? = nil
     ) {
+        let command = commandOverride ?? config.command
+        let loadsZshIntegration = Self.loadsZshIntegration(
+            enabled: config.shellIntegration, command: command, loginShell: Self.loginShellPath()
+        )
         let theme = TerminalSurface.cachedTheme(named: TerminalSurface.effectiveThemeName(for: config))
         controller = TerminalController(
             configSource: .none,
@@ -71,11 +82,21 @@ final class TerminalSurface: NSObject {
                 builder.withCustom("clipboard-write", "allow")
                 builder.withCustom("clipboard-paste-protection", "false")
                 builder.withCustom("copy-on-select", config.copyOnSelect ? "true" : "false")
+                if loadsZshIntegration {
+                    // The engine guesses the shell from the command's first word,
+                    // which is always /bin/sh here (see surfaceCommand).
+                    builder.withCustom("shell-integration", "zsh")
+                    builder.withCustom("shell-integration-features", "no-cursor")
+                }
             }
         )
         terminalView = TerminalView(frame: frame)
         fontZoom = FontZoom(defaultFontSize: config.fontSize)
         allowsLinkOpen = config.linkUrl
+        activity = ForegroundActivity(
+            shellName: (Self.loginShellPath() as NSString).lastPathComponent,
+            hasCustomCommand: Self.isCustom(command)
+        )
         super.init()
 
         terminalView.delegate = self
@@ -86,9 +107,26 @@ final class TerminalSurface: NSObject {
             // no directory was carried over from a live surface.
             workingDirectory: workingDirectory ?? NSHomeDirectory(),
             envVars: Self.surfaceEnvironment(),
-            command: Self.surfaceCommand(custom: commandOverride ?? config.command)
+            command: Self.surfaceCommand(custom: command)
         )
         terminalView.controller = controller
+        if !activity.hasCustomCommand { learnShell() }
+    }
+
+    /// Asks the system what has the terminal right now.
+    func sampleForeground() -> ForegroundActivity.Sample {
+        let pid = shellHasExited ? nil : terminalView.foregroundPid
+        return activity.sample(pid: pid, name: pid.flatMap(BusyTitle.processName(for:)))
+    }
+
+    /// Watches a new terminal until its shell is known, so a script started
+    /// soon after can't be mistaken for the shell.
+    private func learnShell(checksLeft: Int = 100) {
+        guard checksLeft > 0, activity.shellPid == nil, !isTearingDown, !shellHasExited else { return }
+        _ = sampleForeground()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.learnShell(checksLeft: checksLeft - 1)
+        }
     }
 
     func focus() {
@@ -135,6 +173,7 @@ final class TerminalSurface: NSObject {
         shellHasExited = true
         onShellExit = nil
         onWorkingDirectoryChange = nil
+        onCommandFinished = nil
         if showingLinkCursor {
             NSCursor.arrow.set()
             showingLinkCursor = false
@@ -151,6 +190,17 @@ final class TerminalSurface: NSObject {
         let built = ThemeCatalog.bundled.resolve(name).toTerminalTheme()
         themeCache[name] = built
         return built
+    }
+
+    private nonisolated static func isCustom(_ command: String?) -> Bool {
+        !(command ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// A custom command may never reach a prompt, so only a plain zsh gets it.
+    nonisolated static func loadsZshIntegration(enabled: Bool, command: String?, loginShell: String) -> Bool {
+        enabled
+            && !isCustom(command)
+            && (loginShell as NSString).lastPathComponent == "zsh"
     }
 
     static func surfaceCommand(custom: String?, loginShell: String = loginShellPath()) -> String {
@@ -172,8 +222,7 @@ final class TerminalSurface: NSObject {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// The user's login shell path; shared with NormalWindowController so
-    /// busy-state titles compare against the same shell this surface execs.
+    /// The user's login shell path.
     static func loginShellPath() -> String {
         if let pw = getpwuid(getuid()), let shell = pw.pointee.pw_shell {
             let path = String(cString: shell)
@@ -234,6 +283,10 @@ extension TerminalSurface: TerminalSurfaceCloseDelegate {
 extension TerminalSurface: TerminalSurfaceBellDelegate {
     func terminalDidRingBell() {
         guard !isTearingDown else { return }
+        Self.ringBell()
+    }
+
+    static func ringBell() {
         NSSound.beep()
         // Dock attention is only meaningful when the user is somewhere
         // else; bouncing while Fantasma is frontmost is just noise.
@@ -242,9 +295,18 @@ extension TerminalSurface: TerminalSurfaceBellDelegate {
     }
 }
 
+extension TerminalSurface: TerminalSurfaceCommandFinishedDelegate {
+    func terminalDidFinishCommand(exitCode: Int?, durationNanos: UInt64) {
+        guard !isTearingDown else { return }
+        onCommandFinished?(exitCode, Double(durationNanos) / 1_000_000_000)
+    }
+}
+
 extension TerminalSurface: TerminalSurfacePwdDelegate {
     func terminalDidChangeWorkingDirectory(_ path: String) {
         guard !isTearingDown else { return }
+        directory = path
+        activity.promptShown(pid: terminalView.foregroundPid)
         onWorkingDirectoryChange?(path)
     }
 }

@@ -10,7 +10,7 @@
 #                       +list-themes, +show-config) without Accessibility.
 #                       Runs in the CI build job.
 #   (default)           Run bundle checks + full macOS GUI E2E walkthrough
-#                       (Flows 1-6) via osascript/Accessibility. Requires a
+#                       (Flows 1-7) via osascript/Accessibility. Requires a
 #                       logged-in macOS session with Accessibility permission.
 #   --require-notarized Also enforce `spctl -a -vv` Gatekeeper acceptance.
 #   --install-live      Also test live README install.sh into an isolated HOME
@@ -144,10 +144,10 @@ verify_live_install() {
 }
 
 # ---------------------------------------------------------------------------
-# Flow 7 (release integrity): Latest GitHub release assets + checksum
+# Flow 8 (release integrity): Latest GitHub release assets + checksum
 # ---------------------------------------------------------------------------
 verify_release_integrity() {
-  say_step "Flow 7: Release asset integrity & version drift"
+  say_step "Flow 8: Release asset integrity & version drift"
   command -v gh >/dev/null 2>&1 || say_fail "gh CLI required for --release-integrity"
   local latest_tag version zip_name sha_name rel_dir
   latest_tag="$(gh release view -R andrew-bierman/fantasma --json tagName -q .tagName)"
@@ -179,11 +179,16 @@ if [[ "$BUNDLE_ONLY" -eq 1 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# GUI E2E Walkthrough (Flows 2-6) — requires macOS Accessibility permission
+# GUI E2E Walkthrough (Flows 2-7) — requires macOS Accessibility permission
 # ---------------------------------------------------------------------------
 OSASC="osascript"
 if ! "$OSASC" -e 'tell application "System Events" to keystroke ""' >/dev/null 2>&1; then
   echo "Accessibility permission missing: System Settings -> Privacy & Security -> Accessibility -> enable this terminal." >&2
+  exit 1
+fi
+
+if [[ "$(dscl . -read "/Users/$(id -un)" UserShell)" != */zsh ]]; then
+  echo "The walkthrough needs zsh as your login shell." >&2
   exit 1
 fi
 
@@ -485,17 +490,131 @@ wait_for "Cmd+W to hide the float" 50 windows_are 0
 
 # --- Flow 3: LastWorkingDirectory across summons and windows ---
 say_step "Flow 3: The last directory carries over to the next float and window"
-SUB_DIR="$E2E_WORK_DIR/subdir"
+SUB_DIR="$E2E_WORK_DIR/café menu"
 mkdir -p "$SUB_DIR"
 SUB_DIR="$(cd "$SUB_DIR" && pwd -P)"
-# Fantasma loads no shell integration, so a plain cd goes unreported.
-report_directory() { printf 'cd %s && printf "\\033]7;file://localhost%%s\\007" "$PWD" > /dev/tty; pwd' "$1"; }
 show_float
-expect "cd in the float" "$(shell_output "$(report_directory "$SUB_DIR")")" "$SUB_DIR"
+expect "cd in the float" "$(shell_output "cd $E2E_WORK_DIR/caf*; pwd")" "$SUB_DIR"
 hide_float
 show_float
 expect "directory of the next float" "$(shell_output pwd)" "$SUB_DIR"
 screenshot 3-directory
+
+say_step "Flow 3b: Cmd+Up and Cmd+Down move between prompts"
+# Each command fills more than a screen with its own color.
+fill() { shell_output "for i in {1..80}; do printf '\\033[4$1m\\033[K\\033[0m\\n'; done > /dev/tty; echo filled" > /dev/null; }
+fill 1
+fill 2
+fill 4
+shell_output 'echo end' > /dev/null
+color_is() { [[ "$(background_color)" == "$1" ]]; }
+color_is_not() { ! color_is "$1"; }
+sleep 0.5
+prompt_color="$(background_color)"
+press 'key code 126 using command down'
+wait_for "Cmd+Up to scroll to the last long command" 50 color_is_not "$prompt_color"
+last_color="$(background_color)"
+screenshot 3b-prompt-up
+press 'key code 126 using command down'
+wait_for "Cmd+Up to scroll to the command before it" 50 color_is_not "$last_color"
+color_is_not "$prompt_color" || say_fail "The second Cmd+Up went back to the last prompt"
+press 'key code 125 using command down'
+wait_for "Cmd+Down to come forward again" 50 color_is "$last_color"
+press 'key code 125 using command down'
+wait_for "Cmd+Down to return to the last prompt" 50 color_is "$prompt_color"
+
+say_step "Flow 3c: Hiding the float never ends a running command"
+hide_by_focus_loss() { "$OSASC" -e 'tell application "Finder" to activate'; }
+hide_by_cmd_w() { press 'keystroke "w" using command down'; }
+hide_by_hotkey() { chord_j; }
+hide_by_cli() { "$BIN_PATH" +toggle-float; }
+hide_by_settings() {
+  press 'keystroke "," using command down'
+  wait_for "Settings to replace the float" 50 window_named "Fantasma Settings"
+  press 'keystroke "w" using command down'
+}
+window_named() { [[ "$(system_events "tell process \"Fantasma\" to return exists window \"$1\"")" == "true" ]]; }
+# Types COMMAND and leaves it running.
+start_command() { type_text "$1"; press_return; sleep 0.7; }
+kept_pid="$(shell_output 'echo $$')"
+for route in focus_loss cmd_w hotkey cli settings; do
+  done_file="$E2E_WORK_DIR/done.$route"
+  start_command "sleep 8; touch $done_file"
+  "hide_by_$route"
+  wait_for "$route to hide the float" 50 windows_are 0
+  [[ ! -e "$done_file" ]] || say_fail "The command ended before $route hid the float"
+  wait_for "the command to finish after $route" 150 test -e "$done_file"
+  show_float
+  expect "shell after $route hid a running command" "$(shell_output 'echo $$')" "$kept_pid"
+done
+# A script runs in a shell of its own, which must not pass for the idle one.
+start_command "sh -c 'sleep 2; touch $E2E_WORK_DIR/done.unseen'"
+hide_float
+wait_for "the command to finish out of sight" 100 test -e "$E2E_WORK_DIR/done.unseen"
+sleep 1
+"$BIN_PATH" +reload-config
+"$BIN_PATH" +toggle-float
+wait_for "the float to flash by" 50 windows_are 1
+hide_float
+show_float
+expect "shell after a reload and a glimpse before its result was seen" "$(shell_output 'echo $$')" "$kept_pid"
+hide_float
+show_float
+new_pid="$(shell_output 'echo $$')"
+[[ "$new_pid" != "$kept_pid" ]] || say_fail "An idle float kept its shell under clear_on_open"
+
+say_step "Flow 3d: A font change waits for the running command"
+rows_before="$(terminal_rows)"
+start_command "sleep 5; touch $E2E_WORK_DIR/done.font"
+write_config "hotkey = ctrl+alt+shift+j" "font_size = 26"
+"$BIN_PATH" +reload-config
+wait_for "the command to survive the reload" 100 test -e "$E2E_WORK_DIR/done.font"
+expect "shell after the reload" "$(shell_output 'echo $$')" "$new_pid"
+hide_float
+show_float
+[[ "$(terminal_rows)" -lt "$rows_before" ]] || say_fail "The next float ignored the new font size"
+
+say_step "Flow 3e: A custom command still follows clear_on_open"
+hide_float
+printf 'echo $$ > %s/custom.pid\nexec sleep 600\n' "$E2E_WORK_DIR" > "$E2E_WORK_DIR/custom.sh"
+write_config "hotkey = ctrl+alt+shift+j" "command = /bin/sh $E2E_WORK_DIR/custom.sh"
+"$BIN_PATH" +reload-config
+show_float
+wait_for "the custom command to start" 100 test -s "$E2E_WORK_DIR/custom.pid"
+custom_pid="$(cat "$E2E_WORK_DIR/custom.pid")"
+custom_ended() { ! kill -0 "$custom_pid" 2>/dev/null; }
+if custom_ended; then say_fail "The custom command was not running"; fi
+hide_float
+wait_for "hiding to end the custom command" 100 custom_ended
+
+say_step "Flow 3f: A long command that ends out of sight gives one notice"
+write_config "hotkey = ctrl+alt+shift+j" "notify_after = 2"
+"$BIN_PATH" +reload-config
+notices() { tail -n "+$((LOG_MARK + 1))" "$LOG_PATH" | grep -cE "command finished: Finished after [0-9]+s$" || true; }
+notices_are() { [[ "$(notices)" == "$1" ]]; }
+status_label() { system_events 'tell process "Fantasma" to return value of attribute "AXDescription" of menu bar item 1 of (value of attribute "AXExtrasMenuBar")'; }
+status_label_is() { [[ "$(status_label)" == "$1" ]]; }
+show_float
+wait_for "the plain menu bar ghost" 30 status_label_is "Fantasma"
+mark_log
+start_command "sleep 3"
+wait_for "the watched command to end" 60 log_has "command finished: no notice"
+notices_are 0 || say_fail "A command in the focused float gave a notice"
+mark_log
+start_command "sleep 3"
+"$OSASC" -e 'tell application "Finder" to activate'
+wait_for "focus loss to hide the float" 50 windows_are 0
+notices_are 0 || say_fail "The notice came before the command ended"
+wait_for "the notice" 100 notices_are 1
+wait_for "the menu bar ghost to show its dot" 30 status_label_is "Fantasma, a command finished"
+sleep 1
+screenshot 3f-finished
+notices_are 1 || say_fail "Expected one notice, got $(notices)"
+show_float
+wait_for "a summon to clear the dot" 30 status_label_is "Fantasma"
+hide_float
+write_config "hotkey = ctrl+alt+shift+j"
+"$BIN_PATH" +reload-config
 
 # --- Flow 4: Tiled windows, Find bar, font zoom ---
 say_step "Flow 4a: Tiled windows open in the last directory"
@@ -506,7 +625,11 @@ OTHER_DIR="$E2E_WORK_DIR/other"
 mkdir -p "$OTHER_DIR"
 OTHER_DIR="$(cd "$OTHER_DIR" && pwd -P)"
 expect "directory of the first window" "$(shell_output pwd)" "$SUB_DIR"
-expect "cd in the first window" "$(shell_output "$(report_directory "$OTHER_DIR")")" "$OTHER_DIR"
+expect "cd in the first window" "$(shell_output "cd $OTHER_DIR; pwd")" "$OTHER_DIR"
+title_dir="$OTHER_DIR"
+[[ "$OTHER_DIR" != "$HOME"/* ]] || title_dir="~${OTHER_DIR#"$HOME"}"
+title_is() { [[ "$(system_events 'tell process "Fantasma" to return name of window 1')" == "$1" ]]; }
+wait_for "the title to name the folder" 30 title_is "fantasma — $title_dir"
 "$BIN_PATH" +new-window
 wait_for "a second tiled window" 50 windows_are 2
 sleep 1
@@ -544,6 +667,37 @@ expect "rows after Cmd+0" "$(terminal_rows)" "$rows_before"
 press 'keystroke "w" using command down'
 wait_for "Cmd+W to close the second window" 50 windows_are 1
 expect "typing in the remaining window" "$(shell_output 'echo first')" "first"
+
+say_step "Flow 4d: Closing a busy tiled window asks first"
+"$BIN_PATH" +new-window
+wait_for "another tiled window" 50 windows_are 2
+sleep 1
+sheet_open() { [[ "$(system_events 'tell process "Fantasma" to return exists sheet 1 of window 1')" == "true" ]]; }
+sheet_closed() { ! sheet_open; }
+start_command "sleep 600"
+wait_for "the title to name the command" 30 title_is "fantasma — sleep"
+press 'keystroke "w" using command down'
+wait_for "the question before closing" 50 sheet_open
+screenshot 4d-close-question
+press 'key code 53'
+wait_for "Escape to cancel" 50 sheet_closed
+windows_are 2 || say_fail "Cancel closed the window"
+wait_for "the command to still be running" 30 title_is "fantasma — sleep"
+press 'keystroke "q" using command down'
+wait_for "a busy tiled window to hold up quitting" 50 windows_are 3
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 2
+wait_for "the command to outlive the quit question" 30 title_is "fantasma — sleep"
+press 'keystroke "w" using command down'
+wait_for "the question again" 50 sheet_open
+press_return
+wait_for "Close to close the window" 50 windows_are 1
+expect "typing after closing a busy window" "$(shell_output 'echo still')" "still"
+press 'keystroke "n" using command down'
+wait_for "Cmd+N in a tiled window to open another" 50 windows_are 2
+sleep 1
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close the idle window" 50 windows_are 1
 
 # --- Flow 5: Settings & config persistence across relaunch ---
 say_step "Flow 5a: Pick a theme in Settings with the pointer"
@@ -649,5 +803,26 @@ screenshot 6-menu
 has_update_item="$(system_events "tell process \"Fantasma\" to return exists menu item \"Check for Updates…\" of menu 1 of $STATUS_ITEM" || echo false)"
 press 'key code 53'
 [[ "$has_update_item" == "true" ]] || say_fail "Check for Updates… menu item not found"
+
+# --- Flow 7: Quit ---
+say_step "Flow 7: Quitting asks once while a command runs"
+process_gone() { [[ "$(count_processes)" == "0" ]]; }
+show_float
+shell_pid="$(shell_output 'echo $$')"
+start_command "sleep 600"
+press 'keystroke "q" using command down'
+wait_for "the question before quitting" 50 windows_are 2
+screenshot 7-quit-question
+mark_log
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 1
+wait_until_armed
+press 'key code 8 using control down'
+expect "shell after a cancelled quit" "$(shell_output 'echo $$')" "$shell_pid"
+start_command "sleep 600"
+press 'keystroke "q" using command down'
+wait_for "the question before quitting again" 50 windows_are 2
+press_return
+wait_for "Quit to end Fantasma" 50 process_gone
 
 echo "E2E GUI OK"

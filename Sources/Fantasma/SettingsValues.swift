@@ -10,6 +10,7 @@ struct SettingsValues: Equatable {
     var x: String
     var y: String
     var command: String
+    var notifyAfter: String
     /// While the pair is off, a side that matches `theme` follows it, so turning
     /// the pair on starts from the theme just picked.
     var theme: String {
@@ -37,6 +38,7 @@ struct SettingsValues: Equatable {
         x = config.floatX.map(String.init) ?? ""
         y = config.floatY.map(String.init) ?? ""
         command = config.command ?? ""
+        notifyAfter = String(config.notifyAfter)
         theme = config.theme
         themeLight = config.themeLight ?? config.theme
         themeDark = config.themeDark ?? config.theme
@@ -73,6 +75,9 @@ struct SettingsValues: Equatable {
             )
         }
 
+        if notifyAfter != original.notifyAfter {
+            try Self.validateNumber(notifyAfter, label: "Notify after", minimum: 0)
+        }
         if fontSize != original.fontSize {
             try Self.validateNumber(fontSize, label: "Font size", minimum: 1)
         }
@@ -88,6 +93,7 @@ struct SettingsValues: Equatable {
             ("float_x", x, original.x),
             ("float_y", y, original.y),
             ("command", command, original.command),
+            ("notify_after", notifyAfter, original.notifyAfter),
             ("theme", theme, original.theme),
             ("theme_light", usesThemePair ? themeLight : "", original.usesThemePair ? original.themeLight : ""),
             ("theme_dark", usesThemePair ? themeDark : "", original.usesThemePair ? original.themeDark : ""),

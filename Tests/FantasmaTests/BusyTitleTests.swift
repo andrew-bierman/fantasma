@@ -129,6 +129,10 @@ final class BusyTitleTests: XCTestCase {
         XCTAssertEqual(BusyTitle.displayTitle(isBusy: false, foregroundName: "vim"), "fantasma")
         XCTAssertEqual(BusyTitle.displayTitle(isBusy: true, foregroundName: nil), "fantasma")
         XCTAssertEqual(BusyTitle.displayTitle(isBusy: true, foregroundName: ""), "fantasma")
+        let code = NSHomeDirectory() + "/code"
+        XCTAssertEqual(BusyTitle.displayTitle(isBusy: false, foregroundName: "zsh", directory: code), "fantasma — ~/code")
+        XCTAssertEqual(BusyTitle.displayTitle(isBusy: true, foregroundName: "vim", directory: code), "fantasma — vim")
+        XCTAssertEqual(BusyTitle.displayTitle(isBusy: false, foregroundName: nil, directory: "/etc"), "fantasma — /etc")
     }
 
     func testProcessNameAnswersForOwnProcess() {

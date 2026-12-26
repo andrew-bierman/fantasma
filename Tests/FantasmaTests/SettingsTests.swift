@@ -106,6 +106,13 @@ final class SettingsTests: XCTestCase {
         edited.fontFamily = "Menlo"
         XCTAssertEqual(try edited.changes(from: original), ["font_size": "15", "font_family": "Menlo"])
 
+        edited = original
+        edited.notifyAfter = "0"
+        XCTAssertEqual(try edited.changes(from: original), ["notify_after": "0"])
+        edited.notifyAfter = "-1"
+        XCTAssertThrowsError(try edited.changes(from: original))
+
+        edited = original
         for size in ["0", "-3", "12.5", "big"] {
             edited.fontSize = size
             XCTAssertThrowsError(try edited.changes(from: original), size)
