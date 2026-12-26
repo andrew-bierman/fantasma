@@ -12,11 +12,8 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
     /// read the surface's identity without another pass-through property.
     let surface: TerminalSurface
     private let findBar: FindBarController
-    private let shellName: String
-    /// Login shell pid once observed at the pty's foreground (BusyTitle).
-    private var shellPid: pid_t?
     /// Polls the surface's foreground pid so the title tracks the running
-    /// command; invalidated in close() so no timer outlives the window.
+    /// command. Runs only while the window can be seen.
     private var titlePollTimer: Timer?
     private var closed = false
     var onClosed: ((NormalWindowController) -> Void)?
@@ -50,7 +47,6 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
             workingDirectory: workingDirectory,
             commandOverride: commandOverride
         )
-        shellName = (TerminalSurface.loginShellPath() as NSString).lastPathComponent
         findBar = FindBarController(surface: surface)
         super.init()
 
@@ -90,6 +86,28 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         findBar.toggle()
     }
 
+    /// Closes an idle window at once and asks first when that would stop a
+    /// running command.
+    func requestClose() {
+        guard windowShouldClose(window) else { return }
+        close()
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard !closed else { return true }
+        let foreground = surface.sampleForeground()
+        guard foreground.isRunningCommand else { return true }
+        guard window.attachedSheet == nil else { return false }
+        let alert = ForegroundActivity.stopAlert(
+            question: "Close this window?", action: "Close", names: [foreground.name]
+        )
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn else { return }
+            self?.close()
+        }
+        return false
+    }
+
     /// Explicit close: tears the surface down (expected teardown — this
     /// window's shell ends but the app stays up) and notifies the owner.
     func close() {
@@ -99,6 +117,8 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         // End the engine search before the surface it is bound to goes away.
         findBar.close()
         surface.teardown()
+        // The shell can exit by itself while the question is still showing.
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
         window.orderOut(nil)
         let finished = self
         onClosed?(finished)
@@ -108,12 +128,21 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         close()
     }
 
+    func windowDidChangeOcclusionState(_ notification: Notification) {
+        if window.occlusionState.contains(.visible) {
+            startTitlePolling()
+        } else {
+            stopTitlePolling()
+        }
+    }
+
     // MARK: - Busy-state title (justty port)
 
     /// Block-based timer with `[weak self]` avoids retaining the controller
     /// across the run loop; invalidates itself automatically if the controller
     /// is deallocated without going through `close()`.
     private func startTitlePolling() {
+        guard !closed, titlePollTimer == nil else { return }
         let timer = Timer(
             timeInterval: BusyTitle.pollInterval,
             repeats: true
@@ -126,6 +155,7 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
                 self.titlePollTick()
             }
         }
+        timer.tolerance = BusyTitle.pollInterval / 5
         // Common mode keeps ticking while menus are tracked or a window
         // drag runs, where the default mode would pause the poll.
         RunLoop.main.add(timer, forMode: .common)
@@ -147,17 +177,9 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
     }
 
     private func refreshTitleFromForeground() {
-        let foreground = surface.terminalView.foregroundPid
-        let name = foreground.flatMap(BusyTitle.processName(for:))
-        let result = BusyTitle.hasRunningCommand(
-            foregroundPid: foreground,
-            foregroundName: name,
-            shellName: shellName,
-            shellPid: shellPid
-        )
-        shellPid = result.lockedShellPid
+        let foreground = surface.sampleForeground()
         let title = BusyTitle.displayTitle(
-            isBusy: result.isBusy, foregroundName: name, directory: surface.directory
+            isBusy: foreground.isBusy, foregroundName: foreground.name, directory: surface.directory
         )
         if window.title != title {
             window.title = title

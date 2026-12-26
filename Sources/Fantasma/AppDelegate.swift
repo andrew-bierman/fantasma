@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var updateCheckInFlight = false
     private var reopenTimestamp: TimeInterval?
     private var isQuitting = false
+    private var isAskingToQuit = false
+    /// A command was running when the float was hidden, and the float has not
+    /// been shown since.
+    private var floatHasUnseenOutput = false
     private var normalWindows: [NormalWindowController] = []
     private let pinned: Bool
     private let launchCommandOverride: String?
@@ -322,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if isFloat {
                     self.hide()
                 } else {
-                    normal?.close()
+                    normal?.requestClose()
                 }
             case .openSettings:
                 self.openSettings(nil)
@@ -642,6 +646,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         registerGlobalHotkey()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // An ended float shell and an installed update have both decided already.
+        guard !isQuitting, !handedOffToUpdate else { return .terminateNow }
+        guard !isAskingToQuit else { return .terminateCancel }
+        let surfaces = [surface].compactMap { $0 } + normalWindows.map(\.surface)
+        let running = surfaces.map { $0.sampleForeground() }.filter(\.isRunningCommand)
+        guard !running.isEmpty else { return .terminateNow }
+        isAskingToQuit = true
+        // The float must neither fight the question for focus nor hide behind it.
+        cancelSummonTimers()
+        let alert = ForegroundActivity.stopAlert(
+            question: "Quit Fantasma?", action: "Quit", names: running.map(\.name)
+        )
+        sender.activate(ignoringOtherApps: true)
+        Task {
+            let quit = await Self.confirm(alert)
+            isAskingToQuit = false
+            sender.reply(toApplicationShouldTerminate: quit)
+            if !quit, window?.isVisible == true { show() }
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         isQuitting = true
         ipcServer?.stop()
@@ -684,7 +711,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func focusLost(_ notification: Notification) {
-        guard !pinned else { return }
+        guard !pinned, !isAskingToQuit else { return }
         switch gate.focusLost() {
         case .hide:
             fantasmaLog("focus lost → hide")
@@ -704,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // activation alone leaves the app active with no visible window
         // and dead input. Ignore activation during our own hide path or
         // when a normal tiled window is already visible.
-        guard !pinned, !isQuitting, settingsWindow?.isVisible != true, let window else { return }
+        guard !pinned, !isQuitting, !isAskingToQuit, settingsWindow?.isVisible != true, let window else { return }
         if !window.isVisible {
             guard !normalWindows.contains(where: { $0.window.isVisible }) else { return }
             show()
@@ -866,10 +893,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Hard rule: live shells survive a reload. New windows already read
         // `config` at creation, so every future surface picks up the new
         // values with no further work. Theme changes apply in place above;
-        // the one safe full rebuild is the float's surface under clear_on_open
-        // — that shell dies on the next hide anyway, so rebuilding it now
-        // honors font/padding/link/command changes immediately.
-        guard config.clearOnOpen, let window else { return failure }
+        // the one safe full rebuild is an idle float's surface under
+        // clear_on_open — that shell dies on the next hide anyway, so
+        // rebuilding it now honors font/padding/link/command changes
+        // immediately. A busy float picks them up after that hide.
+        guard let window, mayReleaseFloatSurface() else { return failure }
         if !window.isVisible {
             releaseFloatSurface()
             return failure
@@ -879,12 +907,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             current: config,
             hasCommandOverride: launchCommandOverride != nil
         )
-        guard needsRebuild, let surface else { return failure }
-        findBar?.close()
-        findBar = nil
-        cwdTracker.remove(ObjectIdentifier(surface))
-        surface.teardown()
-        self.surface = nil
+        guard needsRebuild, surface != nil else { return failure }
+        releaseFloatSurface()
         attachSurface(to: window, frame: NSRect(origin: .zero, size: window.frame.size))
         // Re-anchor input only when the float already owns it; never steal
         // focus from another app because a config file changed.
@@ -993,10 +1017,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Whether the float's shell may end now. Everything short of quitting
+    /// and an exited shell asks this before `releaseFloatSurface()`.
+    private func mayReleaseFloatSurface() -> Bool {
+        ForegroundActivity.mayReleaseFloat(
+            requested: config.clearOnOpen,
+            isRunningCommand: surface?.sampleForeground().isRunningCommand == true,
+            hasUnseenOutput: floatHasUnseenOutput
+        )
+    }
+
     /// Ends the float's shell and drops its views; the next summon attaches
     /// a fresh surface.
     private func releaseFloatSurface() {
         guard let surface else { return }
+        floatHasUnseenOutput = false
         findBar?.close()
         findBar = nil
         cwdTracker.remove(ObjectIdentifier(surface))
@@ -1164,7 +1199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func show(oneShotFrame: FloatFrameState? = nil) {
-        guard let window else { return }
+        guard !isAskingToQuit, let window else { return }
         summonGeneration &+= 1
         let generation = summonGeneration
         gate.showRequested()
@@ -1181,6 +1216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // on screen within a frame and the shell streams in right after.
         window.makeKeyAndOrderFront(nil)
         fantasmaLog("show: window presented")
+        floatHasUnseenOutput = false
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   self.summonGeneration == generation,
@@ -1291,6 +1327,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let window = self.window else { return }
             if self.gate.holdElapsed(isActive: NSApp.isActive, isKey: window.isKeyWindow) {
                 fantasmaLog("armed")
+                // A shell without a prompt report is learned here, while new.
+                _ = self.surface?.sampleForeground()
             } else {
                 fantasmaLog("focus lost mid-hold — re-attempting")
                 self.activateAttempt(generation: generation)
@@ -1383,10 +1421,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             preOneShotFrame = nil
             window.setFrame(restoreFrame, display: false)
         }
-        // clear_on_open (R17): the shell dies here by design; the surface's
+        // clear_on_open (R17): an idle shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
-        if config.clearOnOpen {
+        floatHasUnseenOutput = surface?.sampleForeground().isRunningCommand == true
+        if mayReleaseFloatSurface() {
             releaseFloatSurface()
+        } else if floatHasUnseenOutput {
+            fantasmaLog("hide: kept the terminal, a command is running")
         }
         downgradeToAccessoryIfAppropriate()
     }

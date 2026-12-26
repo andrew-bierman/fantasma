@@ -120,7 +120,8 @@ enum FantasmaConfigLoader {
         # Window padding in points (whole number, at least 0)
         # padding = 8
 
-        # Set to false to keep the float's shell alive when hidden
+        # Set to false to keep an idle float's shell when hidden (a running
+        # command is always kept)
         # clear_on_open = true
         # Copy selections to the clipboard automatically
         # copy_on_select = true

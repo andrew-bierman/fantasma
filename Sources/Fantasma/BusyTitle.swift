@@ -6,7 +6,7 @@ import Foundation
 /// group pid (tcgetpgrp) is polled against the login shell's pid — while a
 /// foreground command runs the title shows its basename, when idle it shows
 /// the shell's directory. The pure policy lives here so tests can drive it
-/// without a live pty; only NormalWindowController ever calls it. The
+/// without a live pty; ForegroundActivity holds the locked pid. The
 /// overlay float's title ("fantasma-float") is yabai-matched and must
 /// never change.
 enum BusyTitle {
@@ -17,14 +17,17 @@ enum BusyTitle {
     /// Title before anything is known about the shell.
     static let idleTitle = "fantasma"
 
+    /// What a terminal runs on the way to the login shell.
+    private static let launchWrappers: Set<String> = ["sh", "bash", "login"]
+
     /// Pure busy policy: is a foreground command running (as opposed to
     /// the login shell), and the shell pid this sample locks. Once
     /// identified, process identity stays locked for the lifetime of the
     /// window so a nested child shell sharing the login shell's basename
     /// (e.g. `zsh` inside `zsh`) is still recognized as a running command
     /// instead of re-locking as idle. Before the shell pid is observed,
-    /// the `/bin/sh -c 'exec <shell> -l'` wrapper Fantasma launches
-    /// through is ignored rather than shown as a running command.
+    /// the programs that lead to the shell are ignored rather than shown as a
+    /// running command.
     static func hasRunningCommand(
         foregroundPid: pid_t?,
         foregroundName: String?,
@@ -38,11 +41,12 @@ enum BusyTitle {
             let isShell = foregroundPid == shellPid
             return (!isShell, shellPid)
         }
-        if foregroundName == shellName {
+        guard let foregroundName else { return (false, nil) }
+        // Homebrew also installs the shell under a versioned name, "zsh-5.9".
+        if foregroundName == shellName || foregroundName.hasPrefix(shellName + "-") {
             return (false, foregroundPid)
         }
-        let isBusy = foregroundName != nil && foregroundName != "sh"
-        return (isBusy, nil)
+        return (!launchWrappers.contains(foregroundName), nil)
     }
 
     /// Window title for one sample: "fantasma — vim" while a command runs,
