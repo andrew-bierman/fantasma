@@ -670,6 +670,19 @@ menu_click View Bigger
 [[ "$(terminal_rows)" -lt "$rows_before" ]] || say_fail "View > Bigger did not zoom"
 menu_click View "Actual Size"
 expect "rows after View > Actual Size" "$(terminal_rows)" "$rows_before"
+fill 1
+shell_output 'echo end' > /dev/null
+sleep 0.5
+prompt_color="$(background_color)"
+menu_click Shell "Previous Prompt"
+wait_for "Shell > Previous Prompt to scroll back" 50 color_is_not "$prompt_color"
+menu_click Shell "Next Prompt"
+wait_for "Shell > Next Prompt to return" 50 color_is "$prompt_color"
+menu_click View Clear
+sleep 0.5
+menu_click Shell "Previous Prompt"
+sleep 0.5
+expect "color with nothing left to scroll back to" "$(background_color)" "$prompt_color"
 
 press 'keystroke "w" using command down'
 wait_for "Cmd+W to close the second window" 50 windows_are 1
