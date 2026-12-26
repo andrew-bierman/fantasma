@@ -541,13 +541,17 @@ for route in focus_loss cmd_w hotkey cli settings; do
   show_float
   expect "shell after $route hid a running command" "$(shell_output 'echo $$')" "$kept_pid"
 done
-start_command "sleep 2; touch $E2E_WORK_DIR/done.unseen"
+# A script runs in a shell of its own, which must not pass for the idle one.
+start_command "sh -c 'sleep 2; touch $E2E_WORK_DIR/done.unseen'"
 hide_float
 wait_for "the command to finish out of sight" 100 test -e "$E2E_WORK_DIR/done.unseen"
 sleep 1
 "$BIN_PATH" +reload-config
+"$BIN_PATH" +toggle-float
+wait_for "the float to flash by" 50 windows_are 1
+hide_float
 show_float
-expect "shell after a reload before its result was seen" "$(shell_output 'echo $$')" "$kept_pid"
+expect "shell after a reload and a glimpse before its result was seen" "$(shell_output 'echo $$')" "$kept_pid"
 hide_float
 show_float
 new_pid="$(shell_output 'echo $$')"

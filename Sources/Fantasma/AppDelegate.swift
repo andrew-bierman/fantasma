@@ -1263,8 +1263,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // on screen within a frame and the shell streams in right after.
         window.makeKeyAndOrderFront(nil)
         fantasmaLog("show: window presented")
-        floatHasUnseenOutput = false
-        floatHasFinishedCommand = false
         DispatchQueue.main.async { [weak self] in
             guard let self,
                   self.summonGeneration == generation,
@@ -1375,8 +1373,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let window = self.window else { return }
             if self.gate.holdElapsed(isActive: NSApp.isActive, isKey: window.isKeyWindow) {
                 fantasmaLog("armed")
-                // A shell without a prompt report is learned here, while new.
-                _ = self.surface?.sampleForeground()
+                // Only now has anyone seen it: a float that flashes by keeps its shell.
+                self.floatHasUnseenOutput = false
+                self.floatHasFinishedCommand = false
             } else {
                 fantasmaLog("focus lost mid-hold — re-attempting")
                 self.activateAttempt(generation: generation)
@@ -1471,10 +1470,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // clear_on_open (R17): an idle shell dies here by design; the surface's
         // expected-teardown state keeps this off the quit path (KTD14).
-        floatHasUnseenOutput = surface?.sampleForeground().isRunningCommand == true
+        let isRunningCommand = surface?.sampleForeground().isRunningCommand == true
+        floatHasUnseenOutput = floatHasUnseenOutput || isRunningCommand
         if mayReleaseFloatSurface() {
             releaseFloatSurface()
-        } else if floatHasUnseenOutput {
+        } else if isRunningCommand {
             fantasmaLog("hide: kept the terminal, a command is running")
         }
         downgradeToAccessoryIfAppropriate()
