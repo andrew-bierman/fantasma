@@ -664,11 +664,37 @@ rows_smaller="$(terminal_rows)"
 press 'keystroke "0" using command down'
 expect "rows after Cmd+0" "$(terminal_rows)" "$rows_before"
 
+say_step "Flow 4d: The menu bar does the same as the keys"
+menu_click() { system_events "tell process \"Fantasma\" to click menu item \"$2\" of menu \"$1\" of menu bar item \"$1\" of menu bar 1" > /dev/null; }
+mark_log
+menu_click View Find
+wait_for "the Find menu item to open the bar" 30 log_has "find open"
+press 'key code 53'
+wait_for "Escape to close the find bar" 30 log_has "find close"
+menu_click View Bigger
+menu_click View Bigger
+[[ "$(terminal_rows)" -lt "$rows_before" ]] || say_fail "View > Bigger did not zoom"
+menu_click View "Actual Size"
+expect "rows after View > Actual Size" "$(terminal_rows)" "$rows_before"
+fill 1
+shell_output 'echo end' > /dev/null
+sleep 0.5
+prompt_color="$(background_color)"
+menu_click Shell "Previous Prompt"
+wait_for "Shell > Previous Prompt to scroll back" 50 color_is_not "$prompt_color"
+menu_click Shell "Next Prompt"
+wait_for "Shell > Next Prompt to return" 50 color_is "$prompt_color"
+menu_click View Clear
+sleep 0.5
+menu_click Shell "Previous Prompt"
+sleep 0.5
+expect "color with nothing left to scroll back to" "$(background_color)" "$prompt_color"
+
 press 'keystroke "w" using command down'
 wait_for "Cmd+W to close the second window" 50 windows_are 1
 expect "typing in the remaining window" "$(shell_output 'echo first')" "first"
 
-say_step "Flow 4d: Closing a busy tiled window asks first"
+say_step "Flow 4e: Closing a busy tiled window asks first"
 "$BIN_PATH" +new-window
 wait_for "another tiled window" 50 windows_are 2
 sleep 1
@@ -678,7 +704,7 @@ start_command "sleep 600"
 wait_for "the title to name the command" 30 title_is "fantasma — sleep"
 press 'keystroke "w" using command down'
 wait_for "the question before closing" 50 sheet_open
-screenshot 4d-close-question
+screenshot 4e-close-question
 press 'key code 53'
 wait_for "Escape to cancel" 50 sheet_closed
 windows_are 2 || say_fail "Cancel closed the window"
@@ -792,6 +818,32 @@ wait_for "Cmd+W to close Settings" 50 settings_closed
 show_float
 chord_g
 wait_for "the saved hotkey to hide the relaunched float" 50 windows_are 0
+
+say_step "Flow 5e: The smallest float and awkward settings stay readable"
+write_config "hotkey = ctrl+alt+shift+g" "theme = iTerm2 Solarized Light"
+"$BIN_PATH" +reload-config
+mark_log
+"$BIN_PATH" +toggle-float --width 320 --height 180
+wait_for "the small float" 50 windows_are 1
+wait_until_armed
+press 'keystroke "f" using command down'
+wait_for "the find bar in the small float" 30 log_has "find open"
+type_text "find me"
+sleep 0.5
+screenshot 5e-small-light-find
+press 'key code 53'
+hide_float
+write_config "hotkey = ctrl+alt+shift+g" "font_family = No Such Font" \
+  "theme = A Theme Name Much Longer Than Any That Ships With The Engine"
+"$BIN_PATH" +reload-config
+"$BIN_PATH" +settings
+wait_for "Settings to open" 50 settings_open
+sleep 0.5
+screenshot 5e-settings-unknown
+press 'keystroke "w" using command down'
+wait_for "Cmd+W to close Settings" 50 settings_closed
+write_config "hotkey = ctrl+alt+shift+g"
+"$BIN_PATH" +reload-config
 
 # --- Flow 6: Update check menu item ---
 say_step "Flow 6: Check for Updates menu item present"

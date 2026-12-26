@@ -1,15 +1,16 @@
 # Fantasma roadmap
 
 Fantasma targets Apple silicon with macOS 14 or later. The latest published
-signed GitHub release is **v0.4.19** (including `Fantasma-0.4.19-arm64.zip`,
-its `.sha256` sidecar, and matching Homebrew cask `0.4.19`), and `VERSION` on
-`main` is **0.4.31**.
+signed GitHub release is **v0.4.32** (including `Fantasma-0.4.32-arm64.zip`,
+its `.sha256` sidecar, and matching Homebrew cask `0.4.32`). `VERSION` on
+`main` stays `0.0.0`; each merge tags the next version.
 [Current distribution evidence](RELEASING.md#current-distribution)
 
 ## Shipped
 
 | State | What landed | Evidence |
 | --- | --- | --- |
+| Merged after `v0.4.32` | The GUI walkthrough runs on every pull request, every bundled theme works and can be picked in Settings, zsh integration, running commands survive hiding the float, finish notices, and View and Shell menus. | [PR #105](https://github.com/andrew-bierman/fantasma/pull/105) · [PR #107](https://github.com/andrew-bierman/fantasma/pull/107) · [PR #108](https://github.com/andrew-bierman/fantasma/pull/108) · [PR #109](https://github.com/andrew-bierman/fantasma/pull/109) |
 | Merged on main (`0.4.31`) | Hardening batch across CLI, `DebugLog`, `LastWorkingDirectory`, updater ZIP/target/timeout guards, `install.sh` signature/Gatekeeper checks, `e2e.sh` dotfile safety, release/CI workflows, app/geometry/terminal/FindBar lifecycle, and config/Ghostty/BOM/symlink handling. | [PR #96](https://github.com/andrew-bierman/fantasma/pull/96) · [PR #97](https://github.com/andrew-bierman/fantasma/pull/97) · [PR #98](https://github.com/andrew-bierman/fantasma/pull/98) · [PR #99](https://github.com/andrew-bierman/fantasma/pull/99) · [PR #100](https://github.com/andrew-bierman/fantasma/pull/100) |
 | Merged on main (`0.4.29`) | App Store Connect API key authentication for `notarytool` in `scripts/notarize.sh` and `.github/workflows/release.yml`. | [PR #101](https://github.com/andrew-bierman/fantasma/pull/101) |
 | Merged on main (`0.4.27`) | `DebugLog` newline sanitization, `DebugLogTests`, and CI shell/Python syntax checks. | [PR #88](https://github.com/andrew-bierman/fantasma/pull/88) |
@@ -30,29 +31,16 @@ release drift checks).
 [Main baseline](https://github.com/andrew-bierman/fantasma/commit/c41e362f6141a7df59e287cc17cc2d3801445998) ·
 [Commits since v0.4.19](https://github.com/andrew-bierman/fantasma/compare/v0.4.19...c41e362f6141a7df59e287cc17cc2d3801445998)
 
-## Remaining macOS-only items
+## GUI walkthrough (#64)
 
-Automated CI covers building, unit tests, bundle verification, and live
-installer verification against the latest release. Live Homebrew cask `0.4.19`
-installation and `docs/screenshots/float.png` capture
-([Issue #62](https://github.com/andrew-bierman/fantasma/issues/62)) were
-verified on Apple M4 macOS `27.3` (`Homebrew 7.0.21`; see the
-[Homebrew receipt](RELEASING.md#v0419-artifact-comparison-and-homebrew-install)),
-leaving Mac mini Accessibility GUI E2E (`scripts/e2e.sh`) as the remaining
-macOS-only validation item.
-
-### Mac mini Accessibility GUI E2E Flows 2–6 (#64)
-
-**Pending Mac mini execution.** `scripts/e2e.sh` (merged in [PR #66](https://github.com/andrew-bierman/fantasma/pull/66))
-codifies the Accessibility-dependent GUI flows from [Issue #64](https://github.com/andrew-bierman/fantasma/issues/64),
-which cannot run on `macos-latest` CI runners without Accessibility permission:
-
-- **Flow 2 — Launch and overlay:** single process, menu bar item, global summon hotkey focus within 500 ms, and 10x summon/dismiss window-leak check.
-- **Flow 3 — Terminal works:** real PTY output and `LastWorkingDirectory` preservation across hide and re-summon.
-- **Flow 4 — Tiled windows, find, zoom:** `+new-window` tiled mode, Find bar (`Cmd+F`), and font zoom (`Cmd+=` / `Cmd+-` / `Cmd+0`) persistence.
-- **Flow 5 — Settings and config:** hotkey/theme persistence across relaunch.
-- **Flow 6 — Update check:** `Check for Updates…` menu item and non-destructive cancel.
+Done. `scripts/e2e.sh` drives the built app on a hosted Mac in the `gui-e2e`
+job of every pull request: launch and overlay, the terminal, tiled windows,
+find, zoom, menus, Settings, the update item and quitting.
+[First full run](https://github.com/andrew-bierman/fantasma/actions/runs/51964344534) ·
 [GUI runbook](local-gui-smoke.md)
+
+These still need a person at a Mac: the notification banner and clicking it, a
+tiling window manager, more than one display, and a notarized build.
 
 ## Published distribution verification
 
@@ -67,7 +55,6 @@ CI via [PR #67](https://github.com/andrew-bierman/fantasma/pull/67):
 
 ## Later work
 
-- Replace unauthenticated `DistributedNotificationCenter` CLI IPC with a peer-authenticated local Unix socket/XPC transport ([Issue #89](https://github.com/andrew-bierman/fantasma/issues/89)).
 - Revisit numbered link hints when the pinned Ghostty engine exposes the required API ([Engine limits](configuration.md#known-engine-limits)).
 
 ## PR triage ledger

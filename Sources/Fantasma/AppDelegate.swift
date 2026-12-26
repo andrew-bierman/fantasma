@@ -1,5 +1,4 @@
 import AppKit
-import Carbon.HIToolbox
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -36,8 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let pinned: Bool
     private let launchCommandOverride: String?
     private var config = FantasmaConfigLoader.load()
-    private var hotkeyRef: EventHotKeyRef?
-    private var hotkeyHandler: EventHandlerRef?
+    private lazy var globalHotkey = GlobalHotkey { [weak self] in self?.toggle() }
     private var appearanceObservation: NSKeyValueObservation?
     private var ipcServer: FantasmaIPCServer?
     /// True while an updated instance is starting: the socket and hotkey
@@ -361,96 +359,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         self.window = window
         show()
-        installMainMenu()
+        NSApp.mainMenu = AppMenus.main(target: self)
         syncStatusMenu()
         registerGlobalHotkey()
-    }
-
-    /// The menu bar only exists while Fantasma runs with the regular
-    /// activation policy (a normal window is focused); the float returns to
-    /// accessory, which hides it again.
-    private func installMainMenu() {
-        let mainMenu = NSMenu()
-        let appItem = NSMenuItem()
-        mainMenu.addItem(appItem)
-        let appMenu = NSMenu()
-        appMenu.addItem(NSMenuItem(
-            title: "About Fantasma",
-            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
-            keyEquivalent: ""
-        ))
-        appMenu.addItem(.separator())
-        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: ",")
-        settingsItem.target = self
-        appMenu.addItem(settingsItem)
-        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
-        updatesItem.target = self
-        appMenu.addItem(updatesItem)
-        appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(
-            title: "Quit Fantasma",
-            action: #selector(NSApplication.terminate(_:)),
-            keyEquivalent: "q"
-        ))
-        appItem.submenu = appMenu
-
-        let editItem = NSMenuItem()
-        mainMenu.addItem(editItem)
-        let editMenu = NSMenu(title: "Edit")
-        editItem.submenu = editMenu
-        editMenu.addItem(NSMenuItem(
-            title: "Undo",
-            action: Selector(("undo:")),
-            keyEquivalent: "z"
-        ))
-        let redoItem = NSMenuItem(
-            title: "Redo",
-            action: Selector(("redo:")),
-            keyEquivalent: "z"
-        )
-        redoItem.keyEquivalentModifierMask = [.command, .shift]
-        editMenu.addItem(redoItem)
-        editMenu.addItem(.separator())
-        editMenu.addItem(NSMenuItem(
-            title: "Cut",
-            action: #selector(NSText.cut(_:)),
-            keyEquivalent: "x"
-        ))
-        editMenu.addItem(NSMenuItem(
-            title: "Copy",
-            action: #selector(NSText.copy(_:)),
-            keyEquivalent: "c"
-        ))
-        editMenu.addItem(NSMenuItem(
-            title: "Paste",
-            action: #selector(NSText.paste(_:)),
-            keyEquivalent: "v"
-        ))
-        editMenu.addItem(NSMenuItem(
-            title: "Select All",
-            action: #selector(NSText.selectAll(_:)),
-            keyEquivalent: "a"
-        ))
-
-        let windowItem = NSMenuItem()
-        mainMenu.addItem(windowItem)
-        let windowMenu = NSMenu(title: "Window")
-        windowItem.submenu = windowMenu
-        let newWindowItem = NSMenuItem(title: "New Tiled Window", action: #selector(newWindowFromMenu(_:)), keyEquivalent: "n")
-        newWindowItem.target = self
-        windowMenu.addItem(newWindowItem)
-        windowMenu.addItem(NSMenuItem(
-            title: "Close Window",
-            action: #selector(NSWindow.performClose(_:)),
-            keyEquivalent: "w"
-        ))
-        windowMenu.addItem(NSMenuItem(
-            title: "Minimize",
-            action: #selector(NSWindow.performMiniaturize(_:)),
-            keyEquivalent: "m"
-        ))
-
-        NSApp.mainMenu = mainMenu
     }
 
     private func syncStatusMenu() {
@@ -463,25 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = NSMenu()
-        let toggleItem = NSMenuItem(title: "Show/Hide Float", action: #selector(toggleFloatFromMenu(_:)), keyEquivalent: "")
-        toggleItem.target = self
-        menu.addItem(toggleItem)
-        let newWindowItem = NSMenuItem(title: "New Tiled Window", action: #selector(newWindowFromMenu(_:)), keyEquivalent: "")
-        newWindowItem.target = self
-        menu.addItem(newWindowItem)
-        menu.addItem(.separator())
-        let settingsItem = NSMenuItem(title: "Settings…", action: #selector(openSettings(_:)), keyEquivalent: "")
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-        let updatesItem = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates(_:)), keyEquivalent: "")
-        updatesItem.target = self
-        menu.addItem(updatesItem)
-        menu.addItem(.separator())
-        let quitItem = NSMenuItem(title: "Quit Fantasma", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
-        quitItem.target = NSApp
-        menu.addItem(quitItem)
-        item.menu = menu
+        item.menu = AppMenus.status(target: self)
         statusItem = item
         updateStatusIcon()
     }
@@ -492,15 +385,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         button.setAccessibilityLabel(floatHasFinishedCommand ? "Fantasma, a command finished" : "Fantasma")
     }
 
-    @objc private func toggleFloatFromMenu(_ sender: Any?) {
+    @objc func toggleFloatFromMenu(_ sender: Any?) {
         toggle()
     }
 
-    @objc private func newWindowFromMenu(_ sender: Any?) {
+    @objc func newWindowFromMenu(_ sender: Any?) {
         openNormalWindow()
     }
 
-    @objc private func openSettings(_ sender: Any?) {
+    @objc func openSettings(_ sender: Any?) {
         if !pinned, window?.isVisible == true { hide() }
         if settingsWindow?.isVisible != true {
             if let previous = settingsWindow {
@@ -582,7 +475,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func checkForUpdates(_ sender: Any?) {
+    @objc func checkForUpdates(_ sender: Any?) {
         guard !updateCheckInFlight else { return }
         guard let appBundleURL = Self.resolveRunningAppBundle() else {
             let alert = NSAlert()
@@ -647,7 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func handOffToUpdate() {
         handedOffToUpdate = true
         ipcServer?.stop()
-        unregisterGlobalHotkey()
+        globalHotkey.unregister()
     }
 
     private func resumeAfterFailedUpdate() {
@@ -685,7 +578,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().removeObserver(self)
         appearanceObservation?.invalidate()
         appearanceObservation = nil
-        unregisterGlobalHotkey()
+        globalHotkey.unregister()
         // Last frame of the session; earlier writes already captured
         // hides and resize-ends, this covers quit-without-hide.
         persistFloatFrame()
@@ -886,7 +779,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         config = nextConfig
         guard config != previous else { return failure }
         syncStatusMenu()
-        failure = rebindHotkeyIfNeeded(previous: previous) ?? failure
+        // Before the early returns below: a hotkey-only edit must rebind too.
+        if HotkeyParser.changed(previous: previous.hotkey, current: config.hotkey) {
+            refusedLaunchHotkey = nil
+            let rebound = globalHotkey.rebind(from: previous.hotkey, to: config.hotkey)
+            config.hotkey = rebound.active
+            failure = rebound.failure ?? failure
+        }
         let themeChanged = config.theme != previous.theme
             || config.themeLight != previous.themeLight
             || config.themeDark != previous.themeDark
@@ -926,41 +825,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             focusContent()
         }
         return failure
-    }
-
-    /// Named phase: rebind the global hotkey when a reload changed it.
-    /// Runs before the reload's early-return guards — a hotkey-only edit
-    /// must rebind even when `clear_on_open` or a surface no-op would
-    /// otherwise return. Invalid edits are rejected before tearing down the
-    /// live hotkey, and Carbon register failure rolls back to the previous
-    /// working combo so a live hotkey is never left dead. Returns what went
-    /// wrong, or nil.
-    private func rebindHotkeyIfNeeded(previous: FantasmaConfig) -> String? {
-        guard HotkeyParser.changed(previous: previous.hotkey, current: config.hotkey) else { return nil }
-        refusedLaunchHotkey = nil
-        let requested = config.hotkey
-        if case .invalid(let rawValue) = HotkeyParser.parse(requested) {
-            config.hotkey = previous.hotkey
-            fantasmaLog("hotkey config \"\(rawValue)\" is invalid; keeping previous binding \"\(previous.hotkey)\"")
-            return "The hotkey \"\(rawValue)\" is invalid."
-        }
-        unregisterGlobalHotkey()
-        if registerHotkeyBinding(config.hotkey) {
-            fantasmaLog("hotkey rebound: \"\(previous.hotkey)\" → \"\(config.hotkey)\"")
-            return nil
-        }
-        if case .hotkey = HotkeyParser.parse(previous.hotkey),
-           registerHotkeyBinding(previous.hotkey) {
-            // Roll back the config field too, so +show-config and the next
-            // reload compare against the binding that is actually live.
-            config.hotkey = previous.hotkey
-            fantasmaLog("rebind failed; kept previous binding \"\(previous.hotkey)\"")
-            return "macOS refused the hotkey \"\(requested)\". \"\(previous.hotkey)\" is still active."
-        } else {
-            config.hotkey = ""
-            fantasmaLog("rebind failed; hotkey disabled")
-            return "macOS refused the hotkey \"\(requested)\". No hotkey is active."
-        }
     }
 
     private func openNormalWindow(commandOverride: String? = nil) {
@@ -1394,6 +1258,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         armHold = nil
     }
 
+    /// The terminal that has the keyboard, if any.
+    var focusedSurface: TerminalSurface? {
+        window?.isKeyWindow == true ? surface : focusedNormalWindow?.surface
+    }
+
+    private var focusedNormalWindow: NormalWindowController? {
+        normalWindows.first { $0.window.isKeyWindow }
+    }
+
+    func toggleFindInFocusedTerminal() {
+        if window?.isKeyWindow == true {
+            toggleFloatFindBar()
+        } else {
+            focusedNormalWindow?.toggleFind()
+        }
+    }
+
     private func toggleFloatFindBar() {
         guard let findBar else { return }
         findBar.toggle()
@@ -1479,91 +1360,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         downgradeToAccessoryIfAppropriate()
     }
 
-    // MARK: - Global hotkey
-
-    /// Registers the configured binding. Returns false only when Carbon
-    /// rejected the install/register — a disabled or invalid config is a
-    /// carried-out "off" state, not a failure.
-    private func registerHotkeyBinding(_ raw: String) -> Bool {
-        switch HotkeyParser.parse(raw) {
-        case .disabled:
-            return true
-        case .invalid(let rawValue):
-            fantasmaLog("hotkey config \"\(rawValue)\" is invalid — disabled (expected e.g. cmd+grave)")
-            return true
-        case .hotkey(let binding):
-            var eventTypes = [EventTypeSpec(
-                eventClass: OSType(kEventClassKeyboard),
-                eventKind: UInt32(kEventHotKeyPressed)
-            )]
-            // The C callback cannot capture; the AppDelegate lives for the
-            // whole process (main() retains it), so an unretained pointer
-            // is safe. Carbon dispatches hotkey events on the main thread.
-            let userData = UnsafeMutableRawPointer(Unmanaged.passUnretained(self).toOpaque())
-            let installStatus = InstallEventHandler(
-                GetApplicationEventTarget(),
-                { _, _, userData in
-                    guard let userData else { return noErr }
-                    let delegate = Unmanaged<AppDelegate>.fromOpaque(userData).takeUnretainedValue()
-                    MainActor.assumeIsolated {
-                        delegate.hotkeyFired()
-                    }
-                    return noErr
-                },
-                eventTypes.count,
-                &eventTypes,
-                userData,
-                &hotkeyHandler
-            )
-            guard installStatus == noErr else {
-                fantasmaLog("hotkey handler install failed: \(installStatus)")
-                return false
-            }
-            var ref: EventHotKeyRef?
-            let registerStatus = RegisterEventHotKey(
-                binding.keyCode,
-                binding.modifiers,
-                EventHotKeyID(signature: OSType(0x4648_4B59), id: 1), // 'FHKY'
-                GetApplicationEventTarget(),
-                0,
-                &ref
-            )
-            guard registerStatus == noErr else {
-                fantasmaLog("hotkey register failed: \(registerStatus)")
-                // Clean the half-installed handler so the next attempt or
-                // rollback starts from a known-empty state.
-                unregisterGlobalHotkey()
-                return false
-            }
-            hotkeyRef = ref
-            fantasmaLog("hotkey registered")
-            return true
-        }
-    }
-
     /// Registers the configured hotkey from a clean state. A refused binding
     /// is dropped from the live config so the next reload tries it again
     /// instead of seeing no change.
     private func registerGlobalHotkey() {
-        unregisterGlobalHotkey()
+        globalHotkey.unregister()
         refusedLaunchHotkey = nil
-        guard !registerHotkeyBinding(config.hotkey) else { return }
+        guard !globalHotkey.register(config.hotkey) else { return }
         refusedLaunchHotkey = config.hotkey
         config.hotkey = ""
-    }
-
-    private func unregisterGlobalHotkey() {
-        if let ref = hotkeyRef {
-            UnregisterEventHotKey(ref)
-            hotkeyRef = nil
-        }
-        if let handler = hotkeyHandler {
-            RemoveEventHandler(handler)
-            hotkeyHandler = nil
-        }
-    }
-
-    private func hotkeyFired() {
-        toggle()
     }
 }

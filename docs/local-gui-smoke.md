@@ -270,13 +270,19 @@ For the full [issue #64](https://github.com/andrew-bierman/fantasma/issues/64) Q
   4. Reopening the app, focus loss and `Cmd+W` hide the float; the next summon
      accepts typing without a click.
   5. The next float and the next tiled window open in the last directory.
-  6. Find keeps its word out of the shell; zoom changes the grid and resets.
-  7. A theme picked in Settings, by pointer and by keyboard alone, is saved and
+  6. `Cmd+Up` and `Cmd+Down` move between prompts.
+  7. Hiding the float by any route, or changing the font, leaves a running
+     command alone. An idle float is cleared, and so is a custom `command`.
+  8. A long command that ends out of sight gives one notice and a menu-bar dot.
+  9. Find keeps its word out of the shell; zoom changes the grid and resets.
+     The View menu does the same as the keys.
+  10. Closing a busy tiled window, or quitting, asks once.
+  11. A theme picked in Settings, by pointer and by keyboard alone, is saved and
      recolors open terminals without restarting their shells.
-  8. Hotkey and theme survive a relaunch, and a light/dark pair follows the
+  12. Hotkey and theme survive a relaunch, and a light/dark pair follows the
      Mac's appearance. The script switches the appearance and
      keyboard navigation, and puts both back.
-  9. The `Check for Updates…` menu item exists.
+  13. The `Check for Updates…` menu item exists.
 
 - **Optional live distribution flags (Mac mini / clean macOS user):**
   - `--require-notarized`: enforce `spctl -a -vv` Gatekeeper acceptance on a signed/notarized candidate.
