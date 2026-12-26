@@ -1,4 +1,4 @@
-"""Check VERSION drift against the latest GitHub release and verify release assets."""
+"""Check the newest version tag against the latest GitHub release and verify release assets."""
 
 import argparse
 from datetime import datetime, timedelta, timezone
@@ -47,6 +47,24 @@ def is_more_than_one_patch_ahead(
     return True
 
 
+def highest_tag(ls_remote_output: str) -> str:
+    """The highest vX.Y.Z in `git ls-remote --tags --refs` output."""
+    names = (line.partition("refs/tags/")[2] for line in ls_remote_output.splitlines())
+    tags = [name for name in names if TAG_RE.fullmatch(name)]
+    if not tags:
+        raise AssertionError("origin has no vX.Y.Z tag")
+    return max(tags, key=parse_semver)
+
+
+def newest_tag(root: Path) -> str:
+    # VERSION reads 0.0.0 on main: the tags hold the number. CI checkouts have no tags, so ask origin.
+    result = subprocess.run(
+        ["git", "ls-remote", "--tags", "--refs", "origin", "v*"],
+        cwd=root, check=True, capture_output=True, text=True, timeout=60,
+    )
+    return highest_tag(result.stdout)
+
+
 def parse_iso8601_utc(raw: str) -> datetime:
     normalized = raw.strip()
     if normalized.endswith("Z"):
@@ -86,7 +104,7 @@ def check_release(
     latest_ver = parse_semver(tag_name)
     if local_ver < latest_ver:
         raise AssertionError(
-            f"VERSION {local_version_str.strip()} is behind latest release {tag_name}"
+            f"Newest tag {local_version_str.strip()} is behind latest release {tag_name}"
         )
 
     latest_str = ".".join(str(x) for x in latest_ver)
@@ -127,7 +145,7 @@ def check_release(
 
     if is_more_than_one_patch_ahead(local_ver, latest_ver) and age > timedelta(days=max_drift_days):
         raise AssertionError(
-            f"VERSION {local_version_str.strip()} is more than one patch ahead of latest release "
+            f"Newest tag {local_version_str.strip()} is more than one patch ahead of latest release "
             f"{tag_name} (published {published_at.date().isoformat()}, {age.days}d ago; limit {max_drift_days}d)"
         )
 
@@ -255,6 +273,10 @@ def run_self_test() -> None:
             )
         else:
             raise AssertionError(f"{label}: expected AssertionError")
+
+    listing = "\n".join(f"0\trefs/tags/{name}" for name in ("v0.4.9", "v0.4.19", "v0.5.0-rc.1", "v1"))
+    assert highest_tag(listing) == "v0.4.19"
+    expect_assertion(lambda: highest_tag(""), "no vX.Y.Z tag", "no tags")
 
     # Equal version passes
     assets = check_release("0.4.19", make_release("v0.4.19", stale), now=now)
@@ -410,7 +432,6 @@ def main() -> int:
     parser.add_argument("--self-test", action="store_true", help="Run offline unit tests")
     parser.add_argument("--verify-checksum", action="store_true", help="Download and verify latest release sha256")
     parser.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", DEFAULT_REPO))
-    parser.add_argument("--version-file", type=Path, default=Path(__file__).parents[2] / "VERSION")
     args = parser.parse_args()
 
     if args.self_test:
@@ -418,7 +439,7 @@ def main() -> int:
         print("check-release-drift self-test OK")
         return 0
 
-    local_version = args.version_file.read_text(encoding="utf-8").strip()
+    local_version = newest_tag(Path(__file__).parents[2])
     release_data = fetch_latest_release(args.repo)
     assets = check_release(local_version, release_data, repo=args.repo)
     if args.verify_checksum:
@@ -429,7 +450,7 @@ def main() -> int:
             assets.sha_url,
             assets.expected_digest,
         )
-    print(f"release drift & assets OK: VERSION={local_version}, latest={release_data['tag_name']}")
+    print(f"release drift & assets OK: newest tag={local_version}, latest={release_data['tag_name']}")
     return 0
 
 

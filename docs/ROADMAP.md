@@ -61,7 +61,7 @@ CI via [PR #67](https://github.com/andrew-bierman/fantasma/pull/67):
 
 - `.github/workflows/release.yml` verifies `Fantasma-<v>-arm64.zip` and `.sha256` after publishing.
 - `.github/scripts/test-live-installer.sh` tests `install.sh` against the latest GitHub release (`codesign`, `spctl`, CLI symlink, `+verify-bundle`).
-- `.github/scripts/check-release-drift.py` enforces `.sha256` presence and flags when `VERSION` is more than one patch ahead of the latest release for over 7 days.
+- `.github/scripts/check-release-drift.py` enforces `.sha256` presence and flags when the newest version tag is more than one patch ahead of the latest release for over 7 days.
 [Publish procedure](RELEASING.md#publish-the-github-release) ·
 [Signed preflight runbook](release-dry-run.md)
 
