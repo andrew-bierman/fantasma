@@ -877,4 +877,42 @@ wait_for "the question before quitting again" 50 windows_are 2
 press_return
 wait_for "Quit to end Fantasma" 50 process_gone
 
+say_step "Flow 7b: Cancelling a quit gives the keyboard back to the window that had it"
+# A pinned float stays up beside a tiled window.
+mark_log
+open "$APP_PATH" --args --pin
+wait_for "the pinned float" 100 windows_are 1
+wait_until_armed
+float_pid="$(shell_output 'echo $$')"
+"$BIN_PATH" +new-window
+wait_for "a tiled window beside the pinned float" 50 windows_are 2
+sleep 1
+tiled_pid="$(shell_output 'echo $$')"
+[[ "$tiled_pid" != "$float_pid" ]] || say_fail "The tiled window did not take the keyboard"
+start_command "sleep 600"
+press 'keystroke "q" using command down'
+wait_for "the question over the tiled window" 50 windows_are 3
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 2
+# A float that wrongly takes the keyboard has done so by now.
+sleep 1
+press 'key code 8 using control down'
+expect "the shell typed into after a cancelled quit" "$(shell_output 'echo $$')" "$tiled_pid"
+
+focused_window() { system_events 'tell process "Fantasma" to return name of (value of attribute "AXFocusedWindow")'; }
+start_command "sleep 600"
+press 'keystroke "," using command down'
+wait_for "Settings beside the pinned float" 50 settings_open
+sleep 0.5
+press 'keystroke "q" using command down'
+wait_for "the question over Settings" 50 windows_are 4
+press 'key code 53'
+wait_for "Escape to cancel the quit from Settings" 50 windows_are 3
+sleep 1
+expect "window with the keyboard after a cancelled quit" "$(focused_window)" "Fantasma Settings"
+press 'keystroke "q" using command down'
+wait_for "the question before the last quit" 50 windows_are 4
+press_return
+wait_for "Quit to end the pinned Fantasma" 50 process_gone
+
 echo "E2E GUI OK"
