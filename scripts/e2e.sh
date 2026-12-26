@@ -257,7 +257,7 @@ cleanup() {
   local layout_restored=1
   [[ -z "${WAS_INPUT_SOURCE:-}" ]] || restore_input_source || layout_restored=0
   if [[ "$layout_restored" -eq 0 ]]; then
-    echo "Could not restore the keyboard layout $WAS_INPUT_SOURCE; pick it in System Settings -> Keyboard" >&2
+    echo "Could not put the keyboard layouts back; check that $WAS_INPUT_SOURCE is selected in System Settings -> Keyboard" >&2
   fi
   rm -rf "$E2E_WORK_DIR"
   cleanup_temp_dirs
