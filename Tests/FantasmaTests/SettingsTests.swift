@@ -139,6 +139,45 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(try edited.changes(from: half), ["theme_light": "", "theme_dark": ""])
     }
 
+    func testThePairStartsFromTheThemeJustPicked() throws {
+        let single = SettingsValues(FantasmaConfig(theme: "Nord"))
+        var edited = single
+        edited.theme = "Rose Pine"
+        edited.usesThemePair = true
+        XCTAssertEqual(
+            try edited.changes(from: single),
+            ["theme": "Rose Pine", "theme_light": "Rose Pine", "theme_dark": "Rose Pine"]
+        )
+
+        // A side with its own theme keeps it.
+        let half = SettingsValues(FantasmaConfig(theme: "Nord", themeLight: "Nord Light"))
+        edited = half
+        edited.usesThemePair = false
+        edited.theme = "Rose Pine"
+        edited.usesThemePair = true
+        XCTAssertEqual(try edited.changes(from: half), ["theme": "Rose Pine", "theme_dark": "Rose Pine"])
+    }
+
+    func testTurningOffAnImportedPairLastsAfterAReload() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("ghostty.conf").path
+        try "theme = light:Nord Light,dark:Nord\n".write(toFile: ghostty, atomically: true, encoding: .utf8)
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        XCTAssertTrue(original.usesThemePair)
+        var edited = original
+        edited.usesThemePair = false
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path)
+
+        let reloaded = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: ghostty)
+        XCTAssertNil(reloaded.config.themeLight)
+        XCTAssertNil(reloaded.config.themeDark)
+        XCTAssertEqual(reloaded.diagnostics, [])
+    }
+
     func testAnUnknownThemeSurvivesAnUnrelatedSave() throws {
         let original = SettingsValues(FantasmaConfig(theme: "solarized  light"))
         var edited = original

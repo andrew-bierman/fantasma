@@ -110,12 +110,23 @@ final class TerminalSurface: NSObject {
             command: Self.surfaceCommand(custom: command)
         )
         terminalView.controller = controller
+        if !activity.hasCustomCommand { learnShell() }
     }
 
     /// Asks the system what has the terminal right now.
     func sampleForeground() -> ForegroundActivity.Sample {
         let pid = shellHasExited ? nil : terminalView.foregroundPid
         return activity.sample(pid: pid, name: pid.flatMap(BusyTitle.processName(for:)))
+    }
+
+    /// Watches a new terminal until its shell is known, so a script started
+    /// soon after can't be mistaken for the shell.
+    private func learnShell(checksLeft: Int = 100) {
+        guard checksLeft > 0, activity.shellPid == nil, !isTearingDown, !shellHasExited else { return }
+        _ = sampleForeground()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            self?.learnShell(checksLeft: checksLeft - 1)
+        }
     }
 
     func focus() {
@@ -295,7 +306,7 @@ extension TerminalSurface: TerminalSurfacePwdDelegate {
     func terminalDidChangeWorkingDirectory(_ path: String) {
         guard !isTearingDown else { return }
         directory = path
-        _ = sampleForeground()
+        activity.promptShown(pid: terminalView.foregroundPid)
         onWorkingDirectoryChange?(path)
     }
 }

@@ -32,7 +32,7 @@ explicit `float_*` config values always win over it.
 | `font_size` | `13` | Terminal font size (integer ≥ 1) |
 | `font_family` | *(engine default)* | Monospace family name |
 | `padding` | `8` | Window padding in points (integer ≥ 0) |
-| `clear_on_open` | `true` | `true`: hiding an idle float ends its shell, so the next one starts clean; `false`: the shell survives hide/show. A command you are running is never stopped: the float keeps it until it is done and you have seen the result. A float with a custom `command` always follows this setting |
+| `clear_on_open` | `true` | `true`: hiding an idle float ends its shell, so the next one starts clean; `false`: the shell survives hide/show. The command you are running is never stopped: the float keeps it until it is done and you have seen the result. Background jobs (`&` or `Ctrl+Z`) end with the shell. A float with a custom `command` always follows this setting |
 | `copy_on_select` | `true` | Copy selections to the clipboard as you make them |
 | `link_url` | `true` | Open clicked links (allowlisted schemes only: `http`, `https`, `mailto`) |
 | `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave` (`cmd`/`ctrl`/`alt`/`shift` + a key). Re-registers live on `+reload-config` |

@@ -21,8 +21,12 @@ struct ForegroundActivity {
         self.hasCustomCommand = hasCustomCommand
     }
 
-    /// Also call this when the shell shows a prompt: the shell is in front
-    /// then, so its pid is learned before any nested shell can be mistaken for it.
+    /// The first prompt comes from the shell, whatever it is called: `.zshrc`
+    /// may have replaced the login shell with another one.
+    mutating func promptShown(pid: pid_t?) {
+        if shellPid == nil, !hasCustomCommand { shellPid = pid }
+    }
+
     mutating func sample(pid: pid_t?, name: String?) -> Sample {
         let result = BusyTitle.hasRunningCommand(
             foregroundPid: pid, foregroundName: name, shellName: shellName, shellPid: shellPid

@@ -11,8 +11,16 @@ struct SettingsValues: Equatable {
     var y: String
     var command: String
     var notifyAfter: String
-    var theme: String
-    /// With no pair in the config, both sides start as `theme`.
+    /// While the pair is off, a side that matches `theme` follows it, so turning
+    /// the pair on starts from the theme just picked.
+    var theme: String {
+        didSet {
+            guard !usesThemePair else { return }
+            if themeLight == oldValue { themeLight = theme }
+            if themeDark == oldValue { themeDark = theme }
+        }
+    }
+    /// A side the config leaves out starts as `theme`.
     var themeLight: String
     var themeDark: String
     var usesThemePair: Bool

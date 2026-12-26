@@ -28,6 +28,13 @@ private func fixedPitchFontFamilies() -> [String] {
     return families.filter { !$0.hasPrefix(".") }.sorted()
 }
 
+/// The picker lists fixed-pitch families only, but the config can name any font.
+@MainActor
+private func isInstalled(_ font: String) -> Bool {
+    NSFont(name: font, size: 12) != nil
+        || NSFontManager.shared.availableFontFamilies.contains { $0.caseInsensitiveCompare(font) == .orderedSame }
+}
+
 private struct SettingsForm: View {
     private let readable: Bool
     private let onSave: () -> String?
@@ -65,11 +72,12 @@ private struct SettingsForm: View {
                     Picker("Font", selection: $values.fontFamily) {
                         Text("Default").tag("")
                         if !values.fontFamily.isEmpty, !fontFamilies.contains(values.fontFamily) {
-                            Text("\(values.fontFamily) (not installed)").tag(values.fontFamily)
+                            Text(isInstalled(values.fontFamily) ? values.fontFamily : "\(values.fontFamily) (not installed)")
+                                .tag(values.fontFamily)
                         }
                         ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
                     }
-                    Text("Themes apply to open terminals. Tiled windows that are already open keep their font.")
+                    Text("Themes apply to open terminals. A new font applies to terminals opened later.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
