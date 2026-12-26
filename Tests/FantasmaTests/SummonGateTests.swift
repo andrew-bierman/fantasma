@@ -230,6 +230,31 @@ final class SummonGateTests: XCTestCase {
         )
     }
 
+    func testShortcutCharactersFollowTheCommandLayer() {
+        func match(ignoring: String, alone: String, command: String?, shifted: String? = nil,
+                   flags: NSEvent.ModifierFlags = .command) -> String? {
+            AppDelegate.shortcutCharacters(ignoringModifiers: ignoring, modifierFlags: flags) {
+                if $0.contains(.shift) { return shifted }
+                return $0.contains(.command) ? command : alone
+            }
+        }
+
+        // US: Command changes nothing, so Shift still gives "+".
+        XCTAssertEqual(match(ignoring: "q", alone: "q", command: "q"), "q")
+        XCTAssertEqual(match(ignoring: "+", alone: "=", command: "=", flags: [.command, .shift]), "+")
+        // Dvorak – QWERTY ⌘: the QWERTY X and Q keys.
+        XCTAssertEqual(match(ignoring: "q", alone: "q", command: "x"), "x")
+        XCTAssertEqual(match(ignoring: "'", alone: "'", command: "q"), "q")
+        XCTAssertEqual(
+            match(ignoring: "}", alone: "]", command: "=", shifted: "+", flags: [.command, .shift]), "+"
+        )
+        // A non-Latin layout.
+        XCTAssertEqual(match(ignoring: "й", alone: "й", command: "q"), "q")
+        // Nothing under Command keeps the old character.
+        XCTAssertEqual(match(ignoring: "w", alone: "w", command: nil), "w")
+        XCTAssertEqual(match(ignoring: "w", alone: "w", command: ""), "w")
+    }
+
     func testResolveRunningAppBundleHandlesSymlinksAndNonBundlePaths() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("fantasma-bundle-\(UUID().uuidString)")

@@ -173,10 +173,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case quit
     }
 
+    /// The character a shortcut is matched against. `charactersIgnoringModifiers`
+    /// ignores Command, so on a layout whose keys change under Command (Dvorak –
+    /// QWERTY ⌘, most non-Latin ones) it names the wrong key; there the
+    /// character comes from `applying` with Command, keeping Shift for ⌘+.
+    /// Everywhere else, and if Command gives nothing, it is `ignoringModifiers`.
+    nonisolated static func shortcutCharacters(
+        ignoringModifiers: String?,
+        modifierFlags: NSEvent.ModifierFlags,
+        applying: (NSEvent.ModifierFlags) -> String?
+    ) -> String? {
+        guard applying(.command) != applying([]),
+              let remapped = applying(modifierFlags.intersection(.shift).union(.command)),
+              !remapped.isEmpty else { return ignoringModifiers }
+        return remapped
+    }
+
     /// Matches plain Cmd shortcuts while ignoring `.function` and `.capsLock`
-    /// flags and case-folding `charactersIgnoringModifiers` so shortcuts keep
-    /// working with Caps Lock active. Cmd+N and Cmd+Q are matched here, not left
-    /// to the menu bar: the engine binds both and would take them first.
+    /// flags and case-folding the character (from `shortcutCharacters`) so
+    /// shortcuts keep working with Caps Lock active. Cmd+N and Cmd+Q are matched
+    /// here, not left to the menu bar: the engine binds both and would take them
+    /// first.
     nonisolated static func commandShortcutAction(
         charactersIgnoringModifiers: String?,
         modifierFlags: NSEvent.ModifierFlags
@@ -297,11 +314,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let normal = isFloat ? nil : self.normalWindows.first(where: { $0.window === event.window })
             guard isFloat || normal != nil else { return event }
 
+            let characters = Self.shortcutCharacters(
+                ignoringModifiers: event.charactersIgnoringModifiers,
+                modifierFlags: event.modifierFlags,
+                applying: { event.characters(byApplyingModifiers: $0) }
+            )
+
             // Zoom keys first (⌘=/⌘+/⌘−/⌘0 and numeric keypad equivalents);
             // these allow .shift (for ⌘+) and .numericPad while rejecting
             // other modifiers like Option/Control.
             if let direction = FontZoom.Direction.from(
-                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                charactersIgnoringModifiers: characters,
                 modifierFlags: event.modifierFlags
             ) {
                 if isFloat {
@@ -313,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
             guard let action = Self.commandShortcutAction(
-                charactersIgnoringModifiers: event.charactersIgnoringModifiers,
+                charactersIgnoringModifiers: characters,
                 modifierFlags: event.modifierFlags
             ) else {
                 return event

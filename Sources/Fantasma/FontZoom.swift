@@ -15,9 +15,10 @@ final class FontZoom {
         case decrease
         case reset
 
-        /// Key character → direction. `charactersIgnoringModifiers` keeps
-        /// Shift, so ⌘+ arrives as "+" and ⌘= as "="; the keypad
-        /// plus/minus/zero keys produce the same characters.
+        /// Key character → direction. The character
+        /// (`AppDelegate.shortcutCharacters`) keeps Shift, so ⌘+ arrives as "+"
+        /// or "=", both bigger; the keypad plus/minus/zero keys produce the
+        /// same characters.
         init?(matching key: String?) {
             switch key {
             case "=", "+": self = .increase
