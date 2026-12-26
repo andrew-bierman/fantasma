@@ -238,6 +238,11 @@ cleanup() {
   restore_file "$CONFIG_PATH" "fantasma.conf" || restored=0
   restore_file "$STATE_PATH" "state.toml" || restored=0
   [[ -z "${WAS_DARK:-}" ]] || set_dark_mode "$WAS_DARK" || true
+  case "${WAS_KEYBOARD_UI:-}" in
+    "") ;;
+    unset) defaults delete -g AppleKeyboardUIMode 2>/dev/null || true ;;
+    *) defaults write -g AppleKeyboardUIMode -int "$WAS_KEYBOARD_UI" || true ;;
+  esac
   rm -rf "$E2E_WORK_DIR"
   cleanup_temp_dirs
   if [[ "$restored" -eq 0 ]]; then
@@ -356,24 +361,35 @@ config_has() { grep -Fxq -- "$1" "$CONFIG_PATH"; }
 # Presses the control with this accessibility identifier.
 click_id() {
   "$OSASC" - "$1" <<'APPLESCRIPT' || say_fail "Could not press $1"
-on run argv
-  tell application "System Events" to tell process "Fantasma"
-    set roots to windows
+on find_control(el, wanted)
+  tell application "System Events"
     try
-      set end of roots to value of attribute "AXFocusedWindow"
+      if value of attribute "AXIdentifier" of el is wanted then return el
     end try
-    repeat with root in roots
-      repeat with element in (entire contents of root)
-        try
-          if value of attribute "AXIdentifier" of element is (item 1 of argv) then
-            perform action "AXPress" of element
-            return
-          end if
-        end try
-      end repeat
-    end repeat
+    try
+      set kids to UI elements of el
+    on error
+      return missing value
+    end try
   end tell
-  error "no control named " & (item 1 of argv)
+  repeat with kid in kids
+    set hit to my find_control(contents of kid, wanted)
+    if hit is not missing value then return hit
+  end repeat
+  return missing value
+end find_control
+
+on run argv
+  set wanted to item 1 of argv
+  tell application "System Events" to tell process "Fantasma" to set roots to windows
+  repeat with root in roots
+    set hit to my find_control(contents of root, wanted)
+    if hit is not missing value then
+      tell application "System Events" to perform action "AXPress" of hit
+      return
+    end if
+  end repeat
+  error "no control named " & wanted
 end run
 APPLESCRIPT
 }
@@ -578,8 +594,10 @@ pkill -x Fantasma 2>/dev/null || true
 wait_for "Fantasma to quit" 50 eval '[[ "$(count_processes)" == "0" ]]'
 sleep 1
 mark_log
-# Same as turning on "Keyboard navigation" in System Settings, for this launch only.
-open "$APP_PATH" --args -AppleKeyboardUIMode 2
+# Turns on "Keyboard navigation" in System Settings; cleanup puts it back.
+WAS_KEYBOARD_UI="$(defaults read -g AppleKeyboardUIMode 2>/dev/null || echo unset)"
+defaults write -g AppleKeyboardUIMode -int 2
+open "$APP_PATH"
 wait_for "the float after relaunch" 100 windows_are 1
 wait_until_armed
 background_is_light || say_fail "The saved light theme is not showing: $(background_color)"
