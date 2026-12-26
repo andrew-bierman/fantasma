@@ -592,7 +592,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let quit = await Self.confirm(alert)
             isAskingToQuit = false
             sender.reply(toApplicationShouldTerminate: quit)
-            if !quit { restoreKeyboard(to: previousKey) }
+            _ = previousKey
+            if !quit, window?.isVisible == true { show() }
         }
         return .terminateLater
     }
