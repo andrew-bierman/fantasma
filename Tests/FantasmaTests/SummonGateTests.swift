@@ -175,35 +175,35 @@ final class SummonGateTests: XCTestCase {
         // Caps Lock + uppercase characters still match all float shortcuts.
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "F",
+                characters: "F",
                 modifierFlags: [.command, .capsLock]
             ),
             .toggleFind
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "N",
+                characters: "N",
                 modifierFlags: [.command, .capsLock]
             ),
             .newNormalWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "W",
+                characters: "W",
                 modifierFlags: [.command, .capsLock]
             ),
             .closeWindow
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "Q",
+                characters: "Q",
                 modifierFlags: [.command, .capsLock]
             ),
             .quit
         )
         XCTAssertEqual(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: ",",
+                characters: ",",
                 modifierFlags: [.command, .capsLock, .function]
             ),
             .openSettings
@@ -212,22 +212,47 @@ final class SummonGateTests: XCTestCase {
         // Extra modifiers (Shift, Option, Control) are rejected.
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "F",
+                characters: "F",
                 modifierFlags: [.command, .shift]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "w",
+                characters: "w",
                 modifierFlags: [.command, .option]
             )
         )
         XCTAssertNil(
             AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: "w",
+                characters: "w",
                 modifierFlags: [.command, .control]
             )
         )
+    }
+
+    func testShortcutCharactersFollowTheCommandLayer() {
+        func match(ignoring: String, alone: String, command: String?, shifted: String? = nil,
+                   flags: NSEvent.ModifierFlags = .command) -> String? {
+            AppDelegate.shortcutCharacters(ignoringModifiers: ignoring, modifierFlags: flags) {
+                if $0.contains(.shift) { return shifted }
+                return $0.contains(.command) ? command : alone
+            }
+        }
+
+        // US: Command changes nothing, so Shift still gives "+".
+        XCTAssertEqual(match(ignoring: "q", alone: "q", command: "q"), "q")
+        XCTAssertEqual(match(ignoring: "+", alone: "=", command: "=", flags: [.command, .shift]), "+")
+        // Dvorak – QWERTY ⌘: the QWERTY X and Q keys.
+        XCTAssertEqual(match(ignoring: "q", alone: "q", command: "x"), "x")
+        XCTAssertEqual(match(ignoring: "'", alone: "'", command: "q"), "q")
+        XCTAssertEqual(
+            match(ignoring: "}", alone: "]", command: "=", shifted: "+", flags: [.command, .shift]), "+"
+        )
+        // A non-Latin layout.
+        XCTAssertEqual(match(ignoring: "й", alone: "й", command: "q"), "q")
+        // Nothing under Command keeps the old character.
+        XCTAssertEqual(match(ignoring: "w", alone: "w", command: nil), "w")
+        XCTAssertEqual(match(ignoring: "w", alone: "w", command: ""), "w")
     }
 
     func testResolveRunningAppBundleHandlesSymlinksAndNonBundlePaths() throws {

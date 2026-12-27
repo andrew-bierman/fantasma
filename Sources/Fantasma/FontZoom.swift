@@ -15,9 +15,10 @@ final class FontZoom {
         case decrease
         case reset
 
-        /// Key character → direction. `charactersIgnoringModifiers` keeps
-        /// Shift, so ⌘+ arrives as "+" and ⌘= as "="; the keypad
-        /// plus/minus/zero keys produce the same characters.
+        /// Key character → direction. The character
+        /// (`AppDelegate.shortcutCharacters`) keeps Shift, so ⌘+ arrives as "+"
+        /// or "=", both bigger; the keypad plus/minus/zero keys produce the
+        /// same characters.
         init?(matching key: String?) {
             switch key {
             case "=", "+": self = .increase
@@ -33,7 +34,7 @@ final class FontZoom {
         /// and rejects `.option`/`.control` or shifted decrease/reset so
         /// unrelated bindings pass through untouched.
         static func from(
-            charactersIgnoringModifiers: String?,
+            characters: String?,
             modifierFlags: NSEvent.ModifierFlags
         ) -> Direction? {
             let flags = modifierFlags
@@ -42,7 +43,7 @@ final class FontZoom {
             guard flags.contains(.command) else { return nil }
             let extra = flags.subtracting(.command)
             guard extra.isEmpty || extra == .shift else { return nil }
-            guard let direction = Direction(matching: charactersIgnoringModifiers) else {
+            guard let direction = Direction(matching: characters) else {
                 return nil
             }
             if extra == .shift, direction != .increase {

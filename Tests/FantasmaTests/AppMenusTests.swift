@@ -21,9 +21,9 @@ final class AppMenusTests: XCTestCase {
             // Shift+= is the same key as =, and capitals are Caps Lock.
             guard character != "+", character == character.lowercased() else { continue }
             let action = AppDelegate.commandShortcutAction(
-                charactersIgnoringModifiers: character, modifierFlags: .command
+                characters: character, modifierFlags: .command
             )
-            let zoom = FontZoom.Direction.from(charactersIgnoringModifiers: character, modifierFlags: .command)
+            let zoom = FontZoom.Direction.from(characters: character, modifierFlags: .command)
             guard action != nil || zoom != nil else { continue }
             handled += 1
             XCTAssertTrue(keys.contains(character), "no menu item for Cmd+\(character)")

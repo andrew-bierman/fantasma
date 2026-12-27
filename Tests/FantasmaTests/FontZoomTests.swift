@@ -21,71 +21,71 @@ final class FontZoomTests: XCTestCase {
     func testKeyEventHelperSupportsCmdPlusAndKeypadVariants() {
         // Plain Cmd shortcuts
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: .command),
+            FontZoom.Direction.from(characters: "=", modifierFlags: .command),
             .increase
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "-", modifierFlags: .command),
+            FontZoom.Direction.from(characters: "-", modifierFlags: .command),
             .decrease
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "0", modifierFlags: .command),
+            FontZoom.Direction.from(characters: "0", modifierFlags: .command),
             .reset
         )
 
         // Cmd+ on US keyboards carries .shift
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "+", modifierFlags: [.command, .shift]),
+            FontZoom.Direction.from(characters: "+", modifierFlags: [.command, .shift]),
             .increase
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: [.command, .shift]),
+            FontZoom.Direction.from(characters: "=", modifierFlags: [.command, .shift]),
             .increase
         )
 
         // Numeric keypad variants carry .numericPad
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "+", modifierFlags: [.command, .numericPad]),
+            FontZoom.Direction.from(characters: "+", modifierFlags: [.command, .numericPad]),
             .increase
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: [.command, .numericPad]),
+            FontZoom.Direction.from(characters: "=", modifierFlags: [.command, .numericPad]),
             .increase
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "-", modifierFlags: [.command, .numericPad]),
+            FontZoom.Direction.from(characters: "-", modifierFlags: [.command, .numericPad]),
             .decrease
         )
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "0", modifierFlags: [.command, .numericPad]),
+            FontZoom.Direction.from(characters: "0", modifierFlags: [.command, .numericPad]),
             .reset
         )
 
         // Ignored non-semantic flags (.function, .capsLock) do not break zoom
         XCTAssertEqual(
-            FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: [.command, .function, .capsLock]),
+            FontZoom.Direction.from(characters: "=", modifierFlags: [.command, .function, .capsLock]),
             .increase
         )
     }
 
     func testKeyEventHelperRejectsExtraModifiersAndNonZoomShiftedKeys() {
         // Missing Cmd
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: []))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "+", modifierFlags: .shift))
+        XCTAssertNil(FontZoom.Direction.from(characters: "=", modifierFlags: []))
+        XCTAssertNil(FontZoom.Direction.from(characters: "+", modifierFlags: .shift))
 
         // Option or Control held alongside Cmd
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: [.command, .option]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "=", modifierFlags: [.command, .control]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "+", modifierFlags: [.command, .shift, .option]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "-", modifierFlags: [.command, .option]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "0", modifierFlags: [.command, .control]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "=", modifierFlags: [.command, .option]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "=", modifierFlags: [.command, .control]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "+", modifierFlags: [.command, .shift, .option]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "-", modifierFlags: [.command, .option]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "0", modifierFlags: [.command, .control]))
 
         // Shift combined with non-increase keys (including keypad) or app shortcuts
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "-", modifierFlags: [.command, .shift, .numericPad]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "0", modifierFlags: [.command, .shift, .numericPad]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "_", modifierFlags: [.command, .shift]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "F", modifierFlags: [.command, .shift]))
-        XCTAssertNil(FontZoom.Direction.from(charactersIgnoringModifiers: "W", modifierFlags: [.command, .shift]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "-", modifierFlags: [.command, .shift, .numericPad]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "0", modifierFlags: [.command, .shift, .numericPad]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "_", modifierFlags: [.command, .shift]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "F", modifierFlags: [.command, .shift]))
+        XCTAssertNil(FontZoom.Direction.from(characters: "W", modifierFlags: [.command, .shift]))
     }
 
     @MainActor

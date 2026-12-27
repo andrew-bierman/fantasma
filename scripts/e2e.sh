@@ -234,6 +234,12 @@ restore_file() {
   fi
 }
 
+restore_input_source() {
+  "$INPUT_SOURCE" select "$WAS_INPUT_SOURCE" || return 1
+  [[ -z "${ENABLED_INPUT_SOURCE:-}" ]] || "$INPUT_SOURCE" disable "$ENABLED_INPUT_SOURCE" || return 1
+  WAS_INPUT_SOURCE=""
+}
+
 cleanup() {
   # A second Ctrl-C must not stop the user's config from being restored.
   trap '' HUP INT TERM
@@ -248,6 +254,11 @@ cleanup() {
     unset) defaults delete -g AppleKeyboardUIMode 2>/dev/null || true ;;
     *) defaults write -g AppleKeyboardUIMode -int "$WAS_KEYBOARD_UI" || true ;;
   esac
+  local layout_restored=1
+  [[ -z "${WAS_INPUT_SOURCE:-}" ]] || restore_input_source || layout_restored=0
+  if [[ "$layout_restored" -eq 0 ]]; then
+    echo "Could not put the keyboard layouts back; check that $WAS_INPUT_SOURCE is selected in System Settings -> Keyboard" >&2
+  fi
   rm -rf "$E2E_WORK_DIR"
   cleanup_temp_dirs
   if [[ "$restored" -eq 0 ]]; then
@@ -255,6 +266,7 @@ cleanup() {
     exit 1
   fi
   rm -rf "$BACKUP_DIR"
+  [[ "$layout_restored" -eq 1 ]] || exit 1
 }
 trap cleanup EXIT
 
@@ -856,6 +868,110 @@ has_update_item="$(system_events "tell process \"Fantasma\" to return exists men
 press 'key code 53'
 [[ "$has_update_item" == "true" ]] || say_fail "Check for Updates… menu item not found"
 
+# --- Flow 6b: A layout that changes its keys under Command ---
+say_step "Flow 6b: Shortcuts follow the Command layer on Dvorak - QWERTY Command"
+INPUT_SOURCE="$E2E_WORK_DIR/input-source"
+cat > "$INPUT_SOURCE.swift" <<'SWIFT'
+// input-source current | enabled ID | select ID | disable ID
+import Carbon
+import Foundation
+
+func identifier(_ source: TISInputSource) -> String {
+    guard let value = TISGetInputSourceProperty(source, kTISPropertyInputSourceID) else { return "" }
+    return Unmanaged<CFString>.fromOpaque(value).takeUnretainedValue() as String
+}
+
+func sources(installed: Bool) -> [TISInputSource] {
+    TISCreateInputSourceList(nil, installed).takeRetainedValue() as NSArray as! [TISInputSource]
+}
+
+func find(_ id: String, installed: Bool) -> TISInputSource? {
+    sources(installed: installed).first { identifier($0) == id }
+}
+
+func current() -> String {
+    identifier(TISCopyCurrentKeyboardInputSource().takeRetainedValue())
+}
+
+func fail(_ message: String) -> Never {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+    exit(1)
+}
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+let id = arguments.count > 1 ? arguments[1] : ""
+switch arguments.first {
+case "current":
+    print(current())
+case "enabled":
+    exit(find(id, installed: false) == nil ? 1 : 0)
+case "select":
+    guard let source = find(id, installed: true) else {
+        let similar = sources(installed: true).map(identifier).filter { $0.lowercased().contains("dvorak") }
+        fail("no input source \(id); Dvorak sources here: \(similar)")
+    }
+    var enabled: OSStatus = noErr
+    if find(id, installed: false) == nil { enabled = TISEnableInputSource(source) }
+    var selected: OSStatus = noErr
+    for _ in 0..<20 {
+        selected = TISSelectInputSource(source)
+        if selected == noErr, current() == id { exit(0) }
+        Thread.sleep(forTimeInterval: 0.1)
+    }
+    fail("could not select \(id): enable \(enabled), select \(selected), current \(current())")
+case "disable":
+    guard let source = find(id, installed: false) else { exit(0) }
+    let status = TISDisableInputSource(source)
+    if status != noErr { fail("could not disable \(id): \(status)") }
+default:
+    fail("usage: input-source current | enabled ID | select ID | disable ID")
+}
+SWIFT
+swiftc -o "$INPUT_SOURCE" "$INPUT_SOURCE.swift" || say_fail "Could not build the input source helper"
+DVORAK_QWERTY="com.apple.keylayout.DVORAK-QWERTYCMD"
+
+show_float
+rows_before="$(terminal_rows)"
+# A running cat makes a wrong Cmd+Q ask, and records what the keys type.
+keys_file="$E2E_WORK_DIR/dvorak-keys"
+start_command "cat > $keys_file"
+ENABLED_INPUT_SOURCE=""
+"$INPUT_SOURCE" enabled "$DVORAK_QWERTY" || ENABLED_INPUT_SOURCE="$DVORAK_QWERTY"
+WAS_INPUT_SOURCE="$("$INPUT_SOURCE" current)"
+"$INPUT_SOURCE" select "$DVORAK_QWERTY" || say_fail "Could not select $DVORAK_QWERTY"
+sleep 1
+# Key codes name keys by their QWERTY position: 7 is X, 12 is Q, 45 is N,
+# 13 is W and 24 is =. Alone, the X key types Dvorak's q.
+press 'key code 7'
+press_return
+wait_for "the app to type with the Dvorak layout" 50 grep -qx q "$keys_file"
+press 'key code 7 using command down'
+sleep 1.5
+[[ "$(count_processes)" == "1" ]] || say_fail "Cmd+X quit Fantasma"
+windows_are 1 || say_fail "Cmd+X asked to quit"
+press 'key code 24 using command down'
+press 'key code 24 using command down'
+press 'key code 12 using command down'
+wait_for "Cmd+Q to ask before quitting" 50 windows_are 2
+mark_log
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 1
+wait_until_armed
+float_gone() { ! window_named "fantasma-float"; }
+window_named "fantasma-float" || say_fail "The float was not up before Cmd+N"
+press 'key code 45 using command down'
+wait_for "Cmd+N to replace the float" 50 float_gone
+wait_for "Cmd+N to open a tiled window" 50 windows_are 1
+sleep 1
+press 'key code 13 using command down'
+wait_for "Cmd+W to close the tiled window" 50 windows_are 0
+restore_input_source || say_fail "Could not restore the keyboard layout"
+show_float
+press 'key code 2 using control down'
+[[ "$(terminal_rows)" -lt "$rows_before" ]] || say_fail "Cmd+= did not zoom on Dvorak - QWERTY Command"
+press 'keystroke "0" using command down'
+hide_float
+
 # --- Flow 7: Quit ---
 say_step "Flow 7: Quitting asks once while a command runs"
 process_gone() { [[ "$(count_processes)" == "0" ]]; }
@@ -876,5 +992,43 @@ press 'keystroke "q" using command down'
 wait_for "the question before quitting again" 50 windows_are 2
 press_return
 wait_for "Quit to end Fantasma" 50 process_gone
+
+say_step "Flow 7b: Cancelling a quit gives the keyboard back to the window that had it"
+# A pinned float stays up beside a tiled window.
+mark_log
+open "$APP_PATH" --args --pin
+wait_for "the pinned float" 100 windows_are 1
+wait_until_armed
+float_pid="$(shell_output 'echo $$')"
+"$BIN_PATH" +new-window
+wait_for "a tiled window beside the pinned float" 50 windows_are 2
+sleep 1
+tiled_pid="$(shell_output 'echo $$')"
+[[ "$tiled_pid" != "$float_pid" ]] || say_fail "The tiled window did not take the keyboard"
+start_command "sleep 600"
+press 'keystroke "q" using command down'
+wait_for "the question over the tiled window" 50 windows_are 3
+press 'key code 53'
+wait_for "Escape to cancel the quit" 50 windows_are 2
+# A float that wrongly takes the keyboard has done so by now.
+sleep 1
+press 'key code 8 using control down'
+expect "the shell typed into after a cancelled quit" "$(shell_output 'echo $$')" "$tiled_pid"
+
+focused_window() { system_events 'tell process "Fantasma" to return name of (value of attribute "AXFocusedWindow")'; }
+start_command "sleep 600"
+press 'keystroke "," using command down'
+wait_for "Settings beside the pinned float" 50 settings_open
+sleep 0.5
+press 'keystroke "q" using command down'
+wait_for "the question over Settings" 50 windows_are 4
+press 'key code 53'
+wait_for "Escape to cancel the quit from Settings" 50 windows_are 3
+sleep 1
+expect "window with the keyboard after a cancelled quit" "$(focused_window)" "Fantasma Settings"
+press 'keystroke "q" using command down'
+wait_for "the question before the last quit" 50 windows_are 4
+press_return
+wait_for "Quit to end the pinned Fantasma" 50 process_gone
 
 echo "E2E GUI OK"
