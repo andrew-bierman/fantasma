@@ -9,10 +9,13 @@ Open **Settings…** from the menu-bar ghost, press **⌘,**, or run
 `fantasma +settings` while Fantasma is running. **Save** writes the settings
 you changed to `fantasma.conf` and applies the changes that support live
 reload. **Appearance** has a searchable theme list with each theme's colors, an
-optional separate theme for light and dark, and the font. Theme changes apply
-live to open terminals; a new font applies to terminals opened later, and
-floater size and placement changes apply on relaunch. **Show Config
-in Finder** reveals the file for manual editing.
+optional separate theme for light and dark, the font, and the padding.
+**Terminal** has copy on select, links, and shell integration, and **Tiled
+windows** has the title bar. Theme changes apply live to open terminals; a new
+font, padding, or terminal setting applies to terminals opened later, the title
+bar applies to tiled windows opened later, and floater size and placement
+changes apply on relaunch. **Show Config in Finder** reveals the file for manual
+editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
 (`~/.config/ghostty/config`): `theme` (single name or `light:...,dark:...`
@@ -43,7 +46,7 @@ explicit `float_*` config values always win over it.
 | `clear_on_open` | `true` | `true`: hiding an idle float ends its shell, so the next one starts clean; `false`: the shell survives hide/show. The command you are running is never stopped: the float keeps it until it is done and you have seen the result. Background jobs (`&` or `Ctrl+Z`) end with the shell. A float with a custom `command` always follows this setting |
 | `copy_on_select` | `true` | Copy selections to the clipboard as you make them |
 | `link_url` | `true` | Open clicked links (allowlisted schemes only: `http`, `https`, `mailto`) |
-| `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave` (`cmd`/`ctrl`/`alt`/`shift` + a key). Re-registers live on `+reload-config` |
+| `hotkey` | *(off)* | Global summon hotkey, e.g. `cmd+grave`: any of `cmd` (or `super`), `ctrl`, `alt`, `shift`, joined to one key with `+`. Keys: `a`–`z`, `0`–`9`, `f1`–`f20`, `grave` (`backtick`, `backquote`), `escape` (`esc`), `tab`, `space`, `return` (`enter`), `delete` (`backspace`), `forwarddelete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `minus`, `equal`, `comma`, `period`, `slash`, `backslash`, `semicolon`, `quote`, `leftbracket`, `rightbracket`. Only `f1`–`f20` work without a modifier, e.g. `f12`. Names mean US-layout key positions. Re-registers live on `+reload-config` |
 | `remember_frame` | `true` | When `false`, the float ignores `state.toml` and always places from config/defaults |
 | `float_width` / `float_height` | `560` / `360` | Default float size in points (clamped to the screen; minimum size `320×180` for both config and interactive resize) |
 | `float_x` / `float_y` | *(centered, 110pt from top)* | Default float position in points from the screen's top-left |
