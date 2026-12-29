@@ -24,6 +24,7 @@ Apple silicon, macOS 14+.
 ## Use
 
 - `fantasma +toggle-float` or your `hotkey` summons the float. Click away, ⌘W or summon again to hide it. It remembers size and position.
+- ⇧⌘P, **Keep Float Visible** in the Window or menu-bar menu, or `fantasma +toggle-pin` keeps the float up when you click away. Do it again to undo.
 - `fantasma +new-window` or ⌘N opens a tiled window.
 - ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘K clear · ⌘↑ / ⌘↓ previous and next prompt (also in the **View** and **Shell** menus) · ⌘, settings.
 - A command you leave running keeps going when the float hides, and Fantasma tells you when a long one ends.

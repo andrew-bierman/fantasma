@@ -64,6 +64,7 @@ the request. Unknown options or invalid flag values exit `2`.
 | Action / Flag | Meaning |
 | --- | --- |
 | `+toggle-float` | Summon or dismiss the floating terminal (accepts one-shot frame flags below) |
+| `+toggle-pin` | Keep the float visible when focus is lost, or stop doing so, in the running instance |
 | `+new-window` / `--new-window` | Open a new tiled window (accepts `--command` / `-e`) |
 | `+settings` | Open the Settings window in the running instance |
 | `+reload-config` | Reload `fantasma.conf` in the running instance |
@@ -72,7 +73,7 @@ the request. Unknown options or invalid flag values exit `2`.
 | `+verify-bundle` | Verify packaged Ghostty resources inside `Fantasma.app` (resolves CLI symlinks) |
 | `+version` / `--version` / `-v` | Print `fantasma <version>` from the app bundle (`dev` outside a `.app`) |
 | `+help` / `--help` / `-h` | Print CLI usage |
-| `--pin` | Keep the floating terminal visible when focus is lost (initial launch only) |
+| `--pin` | Keep the floating terminal visible when focus is lost (initial launch only; use `+toggle-pin` afterwards) |
 
 Launching `fantasma` from a shell while another instance is already running
 forwards to the running app over IPC and exits (opening a tiled window when
