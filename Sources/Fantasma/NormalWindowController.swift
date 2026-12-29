@@ -30,6 +30,10 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         )
         window.title = BusyTitle.idleTitle
         window.isReleasedWhenClosed = false
+        if config.backgroundOpacity < 1.0 {
+            window.isOpaque = false
+            window.backgroundColor = .clear
+        }
         if !config.normalTitleBar {
             // Full-size content with a transparent, hidden title bar AND
             // hidden traffic lights: "no title bar" means chrome-less. ⌘W
