@@ -73,6 +73,23 @@ final class HotkeyConfigTests: XCTestCase {
             "equal": kVK_ANSI_Equal,
             "comma": kVK_ANSI_Comma,
             "period": kVK_ANSI_Period,
+            "slash": kVK_ANSI_Slash,
+            "backslash": kVK_ANSI_Backslash,
+            "semicolon": kVK_ANSI_Semicolon,
+            "quote": kVK_ANSI_Quote,
+            "leftbracket": kVK_ANSI_LeftBracket,
+            "rightbracket": kVK_ANSI_RightBracket,
+            "return": kVK_Return,
+            "backspace": kVK_Delete,
+            "forwarddelete": kVK_ForwardDelete,
+            "up": kVK_UpArrow,
+            "down": kVK_DownArrow,
+            "left": kVK_LeftArrow,
+            "right": kVK_RightArrow,
+            "home": kVK_Home,
+            "end": kVK_End,
+            "pageup": kVK_PageUp,
+            "pagedown": kVK_PageDown,
         ]
         for (name, code) in expected {
             XCTAssertEqual(
@@ -81,6 +98,47 @@ final class HotkeyConfigTests: XCTestCase {
                 name
             )
         }
+    }
+
+    func testFunctionKeysParseWithAndWithoutModifiers() {
+        let expected: [String: Int] = [
+            "f1": kVK_F1, "f2": kVK_F2, "f3": kVK_F3, "f4": kVK_F4, "f5": kVK_F5,
+            "f6": kVK_F6, "f7": kVK_F7, "f8": kVK_F8, "f9": kVK_F9, "f10": kVK_F10,
+            "f11": kVK_F11, "f12": kVK_F12, "f13": kVK_F13, "f14": kVK_F14, "f15": kVK_F15,
+            "f16": kVK_F16, "f17": kVK_F17, "f18": kVK_F18, "f19": kVK_F19, "f20": kVK_F20,
+        ]
+        for (name, code) in expected {
+            XCTAssertEqual(
+                parse(name),
+                .hotkey(HotkeyBinding(modifiers: 0, keyCode: UInt32(code))),
+                name
+            )
+            XCTAssertEqual(
+                parse("cmd+shift+\(name)"),
+                .hotkey(HotkeyBinding(modifiers: UInt32(cmdKey | shiftKey), keyCode: UInt32(code))),
+                name
+            )
+        }
+        XCTAssertEqual(parse(" F12 "), parse("f12"))
+        for raw in ["cmd+delete", "f0", "f21", "cmd+f21", "f01", "+f12", "f12+"] {
+            XCTAssertEqual(parse(raw), .invalid(raw))
+        }
+    }
+
+    func testAliasesMatchTheirCanonicalNames() {
+        let aliases = [
+            "esc": "escape",
+            "backtick": "grave",
+            "backquote": "grave",
+            "enter": "return",
+        ]
+        for (alias, name) in aliases {
+            // Two unknown names carry different raw values, so equality
+            // also proves that both parse.
+            XCTAssertEqual(parse("cmd+\(alias)"), parse("cmd+\(name)"), alias)
+        }
+        XCTAssertEqual(parse("super+grave"), parse("cmd+grave"))
+        XCTAssertEqual(parse("super+cmd+grave"), .invalid("super+cmd+grave"))
     }
 
     func testLettersAndDigitsParse() {
@@ -110,7 +168,7 @@ final class HotkeyConfigTests: XCTestCase {
 
     func testInvalidInputCarriesRawValue() {
         XCTAssertEqual(parse("hyper+e"), .invalid("hyper+e"))
-        XCTAssertEqual(parse("cmd+f13"), .invalid("cmd+f13"))
+        XCTAssertEqual(parse("cmd+f21"), .invalid("cmd+f21"))
         XCTAssertEqual(parse("cmd+e+more"), .invalid("cmd+e+more"))
     }
 
@@ -125,8 +183,10 @@ final class HotkeyConfigTests: XCTestCase {
 
     func testBareKeyWithoutModifierIsInvalid() {
         // A modifierless global key would swallow that keystroke in
-        // every app.
-        XCTAssertEqual(parse("e"), .invalid("e"))
+        // every app. Only function keys may stand alone.
+        for raw in ["e", "a", "1", "return", "escape", "space", "grave", "up", "pagedown", "backslash", "f"] {
+            XCTAssertEqual(parse(raw), .invalid(raw))
+        }
         XCTAssertEqual(parse("cmd+"), .invalid("cmd+"))
     }
 
@@ -181,6 +241,13 @@ final class HotkeyConfigTests: XCTestCase {
         let valid = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingGhostty)
         XCTAssertEqual(valid.config.hotkey, "ctrl+grave")
         XCTAssertTrue(valid.diagnostics.isEmpty)
+
+        for hotkey in ["f12", "ctrl+backslash", "cmd+shift+return"] {
+            try "hotkey = \(hotkey)".write(toFile: path, atomically: true, encoding: .utf8)
+            let loaded = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: missingGhostty)
+            XCTAssertEqual(loaded.config.hotkey, hotkey)
+            XCTAssertTrue(loaded.diagnostics.isEmpty, hotkey)
+        }
 
         // Invalid values emit a diagnostic and fall back to disabled.
         try "hotkey = hyper+q".write(toFile: path, atomically: true, encoding: .utf8)

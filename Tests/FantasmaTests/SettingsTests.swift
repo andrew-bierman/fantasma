@@ -119,6 +119,147 @@ final class SettingsTests: XCTestCase {
         }
     }
 
+    func testUneditedValuesProduceNoEdits() throws {
+        let defaults = SettingsValues(FantasmaConfig())
+        XCTAssertEqual(try defaults.changes(from: defaults), [:])
+        XCTAssertEqual(defaults.padding, "8")
+        XCTAssertTrue(defaults.copyOnSelect)
+        XCTAssertTrue(defaults.linkUrl)
+        XCTAssertTrue(defaults.shellIntegration)
+        XCTAssertTrue(defaults.normalTitleBar)
+    }
+
+    func testEachTerminalControlWritesOnlyItsOwnKey() throws {
+        let original = SettingsValues(FantasmaConfig())
+        let edits: [(key: String, value: String, edit: (inout SettingsValues) -> Void)] = [
+            ("padding", "0", { $0.padding = "0" }),
+            ("copy_on_select", "false", { $0.copyOnSelect = false }),
+            ("link_url", "false", { $0.linkUrl = false }),
+            ("shell_integration", "false", { $0.shellIntegration = false }),
+            ("normal_title_bar", "false", { $0.normalTitleBar = false }),
+        ]
+        for (key, value, edit) in edits {
+            var edited = original
+            edit(&edited)
+            XCTAssertEqual(try edited.changes(from: original), [key: value], key)
+        }
+    }
+
+    func testPaddingMustBeAWholeNumberOfAtLeastZero() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        for padding in ["-1", "1.5", "wide"] {
+            edited.padding = padding
+            XCTAssertThrowsError(try edited.changes(from: original), padding) { error in
+                XCTAssertEqual(error.localizedDescription, "Padding must be a whole number of at least 0.")
+            }
+        }
+    }
+
+    func testClearingPaddingRemovesTheLine() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf")
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf")
+        try "theme = Nord\npadding = 20\n".write(to: path, atomically: true, encoding: .utf8)
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path.path, ghosttyPath: ghostty.path))
+        XCTAssertEqual(original.padding, "20")
+        var cleared = original
+        cleared.padding = ""
+        try FantasmaConfigLoader.saveSettings(cleared.changes(from: original), path: path.path)
+
+        XCTAssertEqual(try String(contentsOf: path, encoding: .utf8), "theme = Nord\n")
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path.path, ghosttyPath: ghostty.path)
+        XCTAssertEqual(result.config.padding, FantasmaConfig().padding)
+        XCTAssertEqual(result.diagnostics, [])
+    }
+
+    func testTerminalControlsRoundTrip() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("missing-ghostty.conf").path
+
+        let original = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        var edited = original
+        edited.padding = "12"
+        edited.copyOnSelect = false
+        edited.linkUrl = false
+        edited.shellIntegration = false
+        edited.normalTitleBar = false
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: original), path: path)
+
+        let result = FantasmaConfigLoader.loadWithDiagnostics(path: path, ghosttyPath: ghostty)
+        XCTAssertEqual(result.diagnostics, [])
+        XCTAssertEqual(result.config.padding, 12)
+        XCTAssertFalse(result.config.copyOnSelect)
+        XCTAssertFalse(result.config.linkUrl)
+        XCTAssertFalse(result.config.shellIntegration)
+        XCTAssertFalse(result.config.normalTitleBar)
+        XCTAssertEqual(SettingsValues(result.config), edited)
+    }
+
+    func testTurningOnCopyOnSelectOverridesTheGhosttyConfig() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("ghostty.conf").path
+        try "copy-on-select = false\n".write(toFile: ghostty, atomically: true, encoding: .utf8)
+
+        let inherited = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        XCTAssertFalse(inherited.copyOnSelect)
+        var edited = inherited
+        edited.copyOnSelect = true
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: inherited), path: path)
+
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "copy_on_select = true\n")
+        XCTAssertTrue(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty).copyOnSelect)
+    }
+
+    func testAFunctionKeyAloneIsAValidShortcut() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        edited.hotkey = "f12"
+        XCTAssertEqual(try edited.changes(from: original), ["hotkey": "f12"])
+        edited.hotkey = "return"
+        XCTAssertThrowsError(try edited.changes(from: original)) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Enter a shortcut such as cmd+grave or f12, or leave it blank."
+            )
+        }
+    }
+
+    func testPaddingIgnoresSurroundingSpaces() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        edited.padding = " 8 "
+        XCTAssertEqual(try edited.changes(from: original), [:])
+        edited.padding = " 12 "
+        XCTAssertEqual(try edited.changes(from: original), ["padding": "12"])
+    }
+
+    func testEditingPaddingOverridesTheGhosttyConfig() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("ghostty.conf").path
+        try "window-padding-x = 20\n".write(toFile: ghostty, atomically: true, encoding: .utf8)
+
+        let inherited = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        XCTAssertEqual(inherited.padding, "20")
+        var edited = inherited
+        edited.padding = "8"
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: inherited), path: path)
+
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "padding = 8\n")
+        XCTAssertEqual(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty).padding, 8)
+    }
+
     func testTurningThePairOnSavesBothSidesAndOffClearsBoth() throws {
         let single = SettingsValues(FantasmaConfig(theme: "Nord"))
         XCTAssertFalse(single.usesThemePair)

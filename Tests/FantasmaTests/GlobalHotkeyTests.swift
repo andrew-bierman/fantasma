@@ -4,9 +4,9 @@ import XCTest
 @MainActor
 final class GlobalHotkeyTests: XCTestCase {
     func testAnInvalidShortcutKeepsThePreviousOne() {
-        let result = GlobalHotkey {}.rebind(from: "cmd+grave", to: "cmd+f13")
+        let result = GlobalHotkey {}.rebind(from: "cmd+grave", to: "cmd+f21")
         XCTAssertEqual(result.active, "cmd+grave")
-        XCTAssertEqual(result.failure, "The hotkey \"cmd+f13\" is invalid.")
+        XCTAssertEqual(result.failure, "The hotkey \"cmd+f21\" is invalid.")
     }
 
     func testTurningTheShortcutOffIsNotAFailure() {
