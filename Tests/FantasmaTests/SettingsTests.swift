@@ -225,7 +225,39 @@ final class SettingsTests: XCTestCase {
         edited.hotkey = "f12"
         XCTAssertEqual(try edited.changes(from: original), ["hotkey": "f12"])
         edited.hotkey = "return"
-        XCTAssertThrowsError(try edited.changes(from: original))
+        XCTAssertThrowsError(try edited.changes(from: original)) { error in
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Enter a shortcut such as cmd+grave or f12, or leave it blank."
+            )
+        }
+    }
+
+    func testPaddingIgnoresSurroundingSpaces() throws {
+        let original = SettingsValues(FantasmaConfig())
+        var edited = original
+        edited.padding = " 8 "
+        XCTAssertEqual(try edited.changes(from: original), [:])
+        edited.padding = " 12 "
+        XCTAssertEqual(try edited.changes(from: original), ["padding": "12"])
+    }
+
+    func testEditingPaddingOverridesTheGhosttyConfig() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let path = directory.appendingPathComponent("fantasma.conf").path
+        let ghostty = directory.appendingPathComponent("ghostty.conf").path
+        try "window-padding-x = 20\n".write(toFile: ghostty, atomically: true, encoding: .utf8)
+
+        let inherited = SettingsValues(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty))
+        XCTAssertEqual(inherited.padding, "20")
+        var edited = inherited
+        edited.padding = "8"
+        try FantasmaConfigLoader.saveSettings(edited.changes(from: inherited), path: path)
+
+        XCTAssertEqual(try String(contentsOfFile: path, encoding: .utf8), "padding = 8\n")
+        XCTAssertEqual(FantasmaConfigLoader.load(path: path, ghosttyPath: ghostty).padding, 8)
     }
 
     func testTurningThePairOnSavesBothSidesAndOffClearsBoth() throws {
