@@ -9,17 +9,25 @@ Open **Settings…** from the menu-bar ghost, press **⌘,**, or run
 `fantasma +settings` while Fantasma is running. **Save** writes the settings
 you changed to `fantasma.conf` and applies the changes that support live
 reload. **Appearance** has a searchable theme list with each theme's colors, an
-optional separate theme for light and dark, and the font. Floater size and
-placement changes apply on relaunch. **Show Config
+optional separate theme for light and dark, and the font. Theme changes apply
+live to open terminals; a new font applies to terminals opened later, and
+floater size and placement changes apply on relaunch. **Show Config
 in Finder** reveals the file for manual editing.
 
 Fantasma also imports recognized keys from your existing Ghostty config
-(`~/.config/ghostty/config`): `theme`, `font-size`, `window-padding-x`,
-`window-padding-y`, `copy-on-select`, `font-family`, `command`, and
-`shell-integration = none`. Unknown
-Ghostty directives are ignored, and `fantasma.conf` values win.
+(`~/.config/ghostty/config`): `theme` (single name or `light:...,dark:...`
+pair), `font-size` (fractional sizes round to whole points), `window-padding-x`,
+`window-padding-y` (`window-padding-x` wins when valid, including `a,b` pair
+syntax), `copy-on-select`, `font-family` (first/primary line wins), `command`
+(strips `direct:` / `shell:` prefixes), and `shell-integration = none`. Unknown
+Ghostty directives are ignored, and `fantasma.conf` values win. Dash-case
+aliases (such as `font-size`) normalize to canonical `snake_case`, and explicit
+empty assignments (`key =` or `key = ""`) clear inherited values for `hotkey`,
+`command`, `font_family`, `theme_light`, and `theme_dark`.
 
-Changes apply on relaunch, or run `fantasma +reload-config`. The float's last
+Changes apply on relaunch, or run `fantasma +reload-config` (which exits `1`
+with an error on `stderr` if `fantasma.conf` is unreadable or the hotkey is
+rejected; Settings stays open and shows the same error). The float's last
 position and size persist to `~/Library/Application Support/Fantasma/state.toml`;
 explicit `float_*` config values always win over it.
 
@@ -45,6 +53,31 @@ explicit `float_*` config values always win over it.
 | `notify_after` | `10` | Seconds a command must run before Fantasma tells you it ended while its terminal was not focused. `0` turns this off. Needs `shell_integration`; macOS asks for permission at the first notice, and the bell is used if you decline. Click the notice to return to that terminal |
 | `command` | *(login shell)* | Custom command to run instead of the default login shell (e.g. `rex-attach --session fantasma`) |
 
+## CLI actions
+
+The `fantasma` binary routes `+action` and top-level flags synchronously. Live
+actions talk to the running instance over a peer-authenticated per-user Unix
+domain socket (`~/Library/Application Support/Fantasma/ipc.sock`) and exit `1`
+if Fantasma is not running, peer authentication fails, or the server rejects
+the request. Unknown options or invalid flag values exit `2`.
+
+| Action / Flag | Meaning |
+| --- | --- |
+| `+toggle-float` | Summon or dismiss the floating terminal (accepts one-shot frame flags below) |
+| `+new-window` / `--new-window` | Open a new tiled window (accepts `--command` / `-e`) |
+| `+settings` | Open the Settings window in the running instance |
+| `+reload-config` | Reload `fantasma.conf` in the running instance |
+| `+show-config` | Print resolved configuration (`stdout`) and diagnostics (`stderr`); exits `1` if `fantasma.conf` is unreadable |
+| `+list-themes` | Print all bundled Ghostty theme names |
+| `+verify-bundle` | Verify packaged Ghostty resources inside `Fantasma.app` (resolves CLI symlinks) |
+| `+version` / `--version` / `-v` | Print `fantasma <version>` from the app bundle (`dev` outside a `.app`) |
+| `+help` / `--help` / `-h` | Print CLI usage |
+| `--pin` | Keep the floating terminal visible when focus is lost (initial launch only) |
+
+Launching `fantasma` from a shell while another instance is already running
+forwards to the running app over IPC and exits (opening a tiled window when
+`--command` / `-e` is given, or toggling the float otherwise).
+
 ## CLI overrides
 
 - **Custom command (`--command` / `-e`):** Pass `--command <cmd>`,
@@ -52,8 +85,9 @@ explicit `float_*` config values always win over it.
   `fantasma +new-window` to override the configured `command` (or default login
   shell) for that launch or tiled window.
 - **One-shot float geometry (`+toggle-float`):** Pass `--width <n>`,
-  `--height <n>`, `--x <n>`, and/or `--y <n>` with `fantasma +toggle-float` to
-  override the next float summon's size or position in points (for example,
+  `--height <n>`, `--x <n>`, and/or `--y <n>` (or `--key=<n>`) with
+  `fantasma +toggle-float` to override the next float summon's size or position
+  in points without overwriting `state.toml` (for example,
   `fantasma +toggle-float --width 500 --height 320 --x 100 --y 80`). Interactive
   resizing enforces a minimum float size of `320×180` points.
 
