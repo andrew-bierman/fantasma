@@ -1216,4 +1216,274 @@ final class FantasmaCLITests: XCTestCase {
             XCTAssertTrue(output.contains(expectedLine), "Missing '\(expectedLine)' in:\n\(output)")
         }
     }
+
+    private struct DecodedShowConfig: Decodable {
+        struct ConfigFields: Decodable {
+            let theme: String
+            let fontSize: Int
+            let padding: Int
+            let clearOnOpen: Bool
+            let copyOnSelect: Bool
+            let normalTitleBar: Bool
+            let menuBarIcon: Bool
+            let linkUrl: Bool
+            let rememberFrame: Bool
+            let shellIntegration: Bool
+            let notifyAfter: Int
+            let fontFamily: String?
+            let themeLight: String?
+            let themeDark: String?
+            let floatWidth: Int?
+            let floatHeight: Int?
+            let floatX: Int?
+            let floatY: Int?
+            let hotkey: String?
+            let command: String?
+
+            enum CodingKeys: String, CodingKey {
+                case theme
+                case fontSize = "font_size"
+                case padding
+                case clearOnOpen = "clear_on_open"
+                case copyOnSelect = "copy_on_select"
+                case normalTitleBar = "normal_title_bar"
+                case menuBarIcon = "menu_bar_icon"
+                case linkUrl = "link_url"
+                case rememberFrame = "remember_frame"
+                case shellIntegration = "shell_integration"
+                case notifyAfter = "notify_after"
+                case fontFamily = "font_family"
+                case themeLight = "theme_light"
+                case themeDark = "theme_dark"
+                case floatWidth = "float_width"
+                case floatHeight = "float_height"
+                case floatX = "float_x"
+                case floatY = "float_y"
+                case hotkey
+                case command
+            }
+        }
+
+        struct Diagnostic: Decodable {
+            let path: String
+            let line: Int?
+            let severity: String
+            let kind: String
+            let key: String?
+            let message: String
+        }
+
+        let path: String
+        let primaryReadable: Bool
+        let config: ConfigFields
+        let diagnostics: [Diagnostic]
+
+        enum CodingKeys: String, CodingKey {
+            case path
+            case primaryReadable = "primary_readable"
+            case config
+            case diagnostics
+        }
+    }
+
+    func testListThemesJSONOutputsValidThemeArray() throws {
+        var stdoutLines: [String] = []
+        var stderrLines: [String] = []
+        let exitCode = FantasmaCLI.handle(
+            ["+list-themes", "--json"],
+            stdout: { stdoutLines.append($0) },
+            stderr: { stderrLines.append($0) }
+        )
+
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertTrue(stderrLines.isEmpty)
+
+        let rawOutput = stdoutLines.joined(separator: "\n")
+        let data = try XCTUnwrap(rawOutput.data(using: .utf8))
+        let themes = try JSONDecoder().decode([String].self, from: data)
+        XCTAssertGreaterThan(themes.count, 400)
+        XCTAssertEqual(themes, ThemeCatalog.bundled.themes.map(\.name))
+        XCTAssertEqual(themes, themes.sorted())
+        XCTAssertTrue(themes.contains("Dracula"))
+    }
+
+    func testShowConfigJSONMissingPrimaryConfigPrintsDefaultsWithEmptyDiagnostics() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let missingConfig = (dir as NSString).appendingPathComponent("missing-fantasma.conf")
+        let missingGhostty = (dir as NSString).appendingPathComponent("missing-ghostty.conf")
+        var stdoutLines: [String] = []
+        var stderrLines: [String] = []
+        let exitCode = FantasmaCLI.handle(
+            ["+show-config", "--json"],
+            configPath: missingConfig,
+            ghosttyPath: missingGhostty,
+            stdout: { stdoutLines.append($0) },
+            stderr: { stderrLines.append($0) }
+        )
+
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertTrue(stderrLines.isEmpty)
+
+        let rawOutput = stdoutLines.joined(separator: "\n")
+        XCTAssertFalse(rawOutput.contains("\\/"))
+        let data = try XCTUnwrap(rawOutput.data(using: .utf8))
+        let decoded = try JSONDecoder().decode(DecodedShowConfig.self, from: data)
+        XCTAssertEqual(decoded.path, missingConfig)
+        XCTAssertTrue(decoded.primaryReadable)
+        XCTAssertTrue(decoded.diagnostics.isEmpty)
+        XCTAssertEqual(decoded.config.theme, "Dracula")
+        XCTAssertEqual(decoded.config.fontSize, 13)
+        XCTAssertEqual(decoded.config.padding, 8)
+        XCTAssertTrue(decoded.config.clearOnOpen)
+        XCTAssertTrue(decoded.config.copyOnSelect)
+        XCTAssertTrue(decoded.config.normalTitleBar)
+        XCTAssertTrue(decoded.config.menuBarIcon)
+        XCTAssertTrue(decoded.config.linkUrl)
+        XCTAssertTrue(decoded.config.rememberFrame)
+        XCTAssertTrue(decoded.config.shellIntegration)
+        XCTAssertEqual(decoded.config.notifyAfter, 10)
+        XCTAssertNil(decoded.config.fontFamily)
+        XCTAssertNil(decoded.config.themeLight)
+        XCTAssertNil(decoded.config.themeDark)
+        XCTAssertNil(decoded.config.floatWidth)
+        XCTAssertNil(decoded.config.floatHeight)
+        XCTAssertNil(decoded.config.floatX)
+        XCTAssertNil(decoded.config.floatY)
+        XCTAssertNil(decoded.config.hotkey)
+        XCTAssertNil(decoded.config.command)
+    }
+
+    func testShowConfigJSONOutputsResolvedConfigAndDiagnostics() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let configPath = (dir as NSString).appendingPathComponent("fantasma.conf")
+        let missingGhostty = (dir as NSString).appendingPathComponent("missing-ghostty.conf")
+        try """
+        unknown_key = foo
+        font_size = 0
+        theme = Nord
+        font_family = Menlo
+        theme_light = iTerm2 Solarized Light
+        theme_dark = Nord
+        float_width = 640
+        float_height = 420
+        float_x = 120
+        float_y = 90
+        hotkey = ctrl+shift+space
+        command = htop
+        """.write(toFile: configPath, atomically: true, encoding: .utf8)
+
+        var stdoutLines: [String] = []
+        var stderrLines: [String] = []
+        let exitCode = FantasmaCLI.handle(
+            ["+show-config", "--json"],
+            configPath: configPath,
+            ghosttyPath: missingGhostty,
+            stdout: { stdoutLines.append($0) },
+            stderr: { stderrLines.append($0) }
+        )
+
+        XCTAssertEqual(exitCode, 0)
+        XCTAssertTrue(stderrLines.isEmpty)
+
+        let data = try XCTUnwrap(stdoutLines.joined(separator: "\n").data(using: .utf8))
+        let decoded = try JSONDecoder().decode(DecodedShowConfig.self, from: data)
+        XCTAssertEqual(decoded.path, configPath)
+        XCTAssertTrue(decoded.primaryReadable)
+
+        XCTAssertEqual(decoded.config.theme, "Nord")
+        XCTAssertEqual(decoded.config.fontSize, 13)
+        XCTAssertEqual(decoded.config.padding, 8)
+        XCTAssertTrue(decoded.config.clearOnOpen)
+        XCTAssertTrue(decoded.config.copyOnSelect)
+        XCTAssertTrue(decoded.config.normalTitleBar)
+        XCTAssertTrue(decoded.config.menuBarIcon)
+        XCTAssertTrue(decoded.config.linkUrl)
+        XCTAssertTrue(decoded.config.rememberFrame)
+        XCTAssertTrue(decoded.config.shellIntegration)
+        XCTAssertEqual(decoded.config.notifyAfter, 10)
+        XCTAssertEqual(decoded.config.fontFamily, "Menlo")
+        XCTAssertEqual(decoded.config.themeLight, "iTerm2 Solarized Light")
+        XCTAssertEqual(decoded.config.themeDark, "Nord")
+        XCTAssertEqual(decoded.config.floatWidth, 640)
+        XCTAssertEqual(decoded.config.floatHeight, 420)
+        XCTAssertEqual(decoded.config.floatX, 120)
+        XCTAssertEqual(decoded.config.floatY, 90)
+        XCTAssertEqual(decoded.config.hotkey, "ctrl+shift+space")
+        XCTAssertEqual(decoded.config.command, "htop")
+
+        XCTAssertEqual(decoded.diagnostics.count, 2)
+        XCTAssertEqual(decoded.diagnostics[0].path, configPath)
+        XCTAssertEqual(decoded.diagnostics[0].line, 1)
+        XCTAssertEqual(decoded.diagnostics[0].severity, "warning")
+        XCTAssertEqual(decoded.diagnostics[0].kind, "unknownKey")
+        XCTAssertEqual(decoded.diagnostics[0].key, "unknown_key")
+        XCTAssertFalse(decoded.diagnostics[0].message.isEmpty)
+        XCTAssertEqual(decoded.diagnostics[1].path, configPath)
+        XCTAssertEqual(decoded.diagnostics[1].line, 2)
+        XCTAssertEqual(decoded.diagnostics[1].severity, "warning")
+        XCTAssertEqual(decoded.diagnostics[1].kind, "invalidValue")
+        XCTAssertEqual(decoded.diagnostics[1].key, "font_size")
+        XCTAssertFalse(decoded.diagnostics[1].message.isEmpty)
+    }
+
+    func testShowConfigJSONUnreadableFileExitsOneWithErrorDiagnostic() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+
+        let configPath = (dir as NSString).appendingPathComponent("unreadable.conf")
+        let missingGhostty = (dir as NSString).appendingPathComponent("missing-ghostty.conf")
+        try "theme = Nord\n".write(toFile: configPath, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: configPath)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: configPath) }
+
+        var stdoutLines: [String] = []
+        var stderrLines: [String] = []
+        let exitCode = FantasmaCLI.handle(
+            ["+show-config", "--json"],
+            configPath: configPath,
+            ghosttyPath: missingGhostty,
+            stdout: { stdoutLines.append($0) },
+            stderr: { stderrLines.append($0) }
+        )
+
+        XCTAssertEqual(exitCode, 1)
+        XCTAssertTrue(stderrLines.isEmpty)
+
+        let data = try XCTUnwrap(stdoutLines.joined(separator: "\n").data(using: .utf8))
+        let decoded = try JSONDecoder().decode(DecodedShowConfig.self, from: data)
+        XCTAssertEqual(decoded.path, configPath)
+        XCTAssertFalse(decoded.primaryReadable)
+        XCTAssertEqual(decoded.config.theme, "Dracula")
+        XCTAssertEqual(decoded.diagnostics.count, 1)
+        XCTAssertEqual(decoded.diagnostics[0].path, configPath)
+        XCTAssertNil(decoded.diagnostics[0].line)
+        XCTAssertEqual(decoded.diagnostics[0].severity, "error")
+        XCTAssertEqual(decoded.diagnostics[0].kind, "unreadableFile")
+        XCTAssertNil(decoded.diagnostics[0].key)
+        XCTAssertFalse(decoded.diagnostics[0].message.isEmpty)
+    }
+
+    func testJSONCommandsRejectExtraUnknownOptionsAndUsageMentionsJSON() {
+        XCTAssertTrue(FantasmaCLI.usageText().contains("--json"))
+        for (args, expectedOption) in [
+            (["+show-config", "--json", "--extra"], "--extra"),
+            (["+list-themes", "--json", "--extra"], "--extra"),
+            (["--json"], "--json"),
+        ] {
+            var stdoutLines: [String] = []
+            var stderrLines: [String] = []
+            let exitCode = FantasmaCLI.handle(
+                args,
+                stdout: { stdoutLines.append($0) },
+                stderr: { stderrLines.append($0) }
+            )
+            XCTAssertEqual(exitCode, 2, "Unexpected exit code for \(args)")
+            XCTAssertTrue(stdoutLines.isEmpty)
+            XCTAssertTrue(stderrLines.joined(separator: "\n").contains("Unknown option: \(expectedOption)"))
+        }
+    }
 }
