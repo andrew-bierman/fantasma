@@ -60,6 +60,7 @@ final class FantasmaIPCTests: XCTestCase {
             IPCRequest(action: .newWindow),
             IPCRequest(action: .toggleFloat, frame: IPCFrameOverride(x: 40, y: 80, width: 640, height: 420)),
             IPCRequest(action: .toggleFloat),
+            IPCRequest(action: .togglePin),
             IPCRequest(action: .openSettings),
             IPCRequest(action: .reloadConfig),
         ]
@@ -349,6 +350,30 @@ final class FantasmaIPCTests: XCTestCase {
         XCTAssertThrowsError(try FantasmaIPC.makeSockAddrUn(path: tooLongPath)) { error in
             guard case FantasmaIPCError.invalidSocketPath = error else {
                 return XCTFail("Expected invalidSocketPath for oversized path, got \(error)")
+            }
+        }
+    }
+
+    func testTogglePinRoundTripsAsJSONAndRejectsExtraFields() throws {
+        let request = IPCRequest(action: .togglePin)
+        let decoded = try JSONDecoder().decode(IPCRequest.self, from: JSONEncoder().encode(request))
+        XCTAssertEqual(decoded, request)
+        XCTAssertEqual(
+            try JSONDecoder().decode(
+                IPCRequest.self, from: Data(#"{"version":1,"action":"toggle-pin"}"#.utf8)
+            ),
+            request
+        )
+        XCTAssertEqual(request.validated(), .success(request))
+
+        let invalid = [
+            IPCRequest(action: .togglePin, command: "ls"),
+            IPCRequest(action: .togglePin, frame: IPCFrameOverride(width: 500)),
+        ]
+        for request in invalid {
+            guard case .failure(.invalidRequest) = request.validated() else {
+                XCTFail("Expected extra field on +toggle-pin to fail: \(request)")
+                continue
             }
         }
     }
