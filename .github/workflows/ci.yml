@@ -12,16 +12,18 @@ permissions:
 # build-test builds the app once and hands the bundle to gui-e2e, which drives
 # it with real keystrokes. Both pin the image release.yml builds on: the GUI
 # job relies on the Accessibility grants baked into it.
-# The group is namespaced to this workflow: a shared `ci-${{ github.ref }}`
-# string let another workflow's run cancel build-test before it started.
 #
 # The SwiftPM cache rolls: each push to main saves one under its own commit, and
 # every run restores the newest match. Pull requests never save one.
 #
-# A pull request that changes only docs skips the release build, the bundle
-# checks and gui-e2e. It still builds and runs the unit tests, because
-# ThemeCatalogTests reads README.md and docs/*.md. Pushes to main run everything:
-# docs/RELEASING.md needs full macOS evidence for the commit a tag is made from.
+# A pull request that changes only docs (docs/, .beads/, a root-level *.md or
+# LICENSE) skips the release build, the bundle checks and gui-e2e. It still
+# builds and runs the unit tests, because ThemeCatalogTests reads README.md and
+# docs/*.md. Pushes to main run everything: docs/RELEASING.md needs full macOS
+# evidence for the commit a tag is made from.
+#
+# The group is namespaced to this workflow: a shared `ci-${{ github.ref }}`
+# string let another workflow's run cancel build-test before it started.
 concurrency:
   group: ci-build-test-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -63,17 +65,21 @@ jobs:
     outputs:
       app: ${{ steps.classify.outputs.app }}
     steps:
-      # Anything but a complete list of docs paths, an API error included, means
-      # app=true. Renames count both names, so moving a source into docs/ does too.
+      # Anything but a complete list of docs paths means app=true: an API error,
+      # an empty list, or a pull request too large for the API to list in full.
+      # Renames count both names, so moving a source into docs/ does too.
       - name: Check for changes outside the docs
         id: classify
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
         run: |
           app=true
           docs='^(docs/.+|[^/]+\.md|\.beads/.+|LICENSE)$'
+          # The files API lists at most 3000 files, so a list that long may be cut short.
           if [ "$GITHUB_EVENT_NAME" = pull_request ] &&
+            [ "${CHANGED_FILES:-3000}" -lt 3000 ] &&
             files="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
               --jq '.[] | .filename, (.previous_filename // empty)')" &&
             [ -n "$files" ]; then
