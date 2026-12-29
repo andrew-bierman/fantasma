@@ -788,4 +788,91 @@ final class FantasmaConfigTests: XCTestCase {
             "/bin/sh -c 'exec '\\''/bin/zsh'\\'' -l -c '\\''rex-attach -s '\\''\\'\\'''\\''my session'\\''\\'\\'''\\'''\\'''"
         )
     }
+
+    func testCursorStyleAndBackgroundOpacityDefaults() {
+        let config = FantasmaConfig()
+        XCTAssertEqual(config.cursorStyle, .block)
+        XCTAssertEqual(config.backgroundOpacity, 1.0, accuracy: 0.0001)
+    }
+
+    func testCursorStyleAndBackgroundOpacityFantasmaKeys() {
+        let barAndAlpha = writeTemp("""
+        cursor_style = bar
+        background_opacity = 0.85
+        """)
+        let loaded = FantasmaConfigLoader.loadWithDiagnostics(path: barAndAlpha, ghosttyPath: missingPath())
+        XCTAssertTrue(loaded.diagnostics.isEmpty)
+        XCTAssertEqual(loaded.config.cursorStyle, .bar)
+        XCTAssertEqual(loaded.config.backgroundOpacity, 0.85, accuracy: 0.0001)
+
+        let dashAndCase = writeTemp("""
+        cursor-style = UNDERLINE
+        background-opacity = 0.1
+        """)
+        let loadedDash = FantasmaConfigLoader.loadWithDiagnostics(path: dashAndCase, ghosttyPath: missingPath())
+        XCTAssertTrue(loadedDash.diagnostics.isEmpty)
+        XCTAssertEqual(loadedDash.config.cursorStyle, .underline)
+        XCTAssertEqual(loadedDash.config.backgroundOpacity, 0.1, accuracy: 0.0001)
+
+        let fullOpaque = writeTemp("""
+        cursor_style = block
+        background_opacity = 1
+        """)
+        let loadedOpaque = FantasmaConfigLoader.loadWithDiagnostics(path: fullOpaque, ghosttyPath: missingPath())
+        XCTAssertTrue(loadedOpaque.diagnostics.isEmpty)
+        XCTAssertEqual(loadedOpaque.config.cursorStyle, .block)
+        XCTAssertEqual(loadedOpaque.config.backgroundOpacity, 1.0, accuracy: 0.0001)
+    }
+
+    func testCursorStyleAndBackgroundOpacityInvalidDiagnostics() {
+        let invalid = writeTemp("""
+        cursor_style = hollow
+        background_opacity = 0.09
+        background_opacity = 1.01
+        background_opacity = nan
+        background_opacity = inf
+        background_opacity = bogus
+        """)
+        let loaded = FantasmaConfigLoader.loadWithDiagnostics(path: invalid, ghosttyPath: missingPath())
+        XCTAssertEqual(loaded.config.cursorStyle, .block)
+        XCTAssertEqual(loaded.config.backgroundOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(loaded.diagnostics.count, 6)
+        XCTAssertTrue(loaded.diagnostics.allSatisfy { $0.kind == .invalidValue })
+        XCTAssertEqual(loaded.diagnostics.first?.key, "cursor_style")
+        XCTAssertTrue(loaded.diagnostics.dropFirst().allSatisfy { $0.key == "background_opacity" })
+    }
+
+    func testGhosttyCursorStyleAndBackgroundOpacityParityAndOverrides() {
+        let ghostty = writeTemp("""
+        cursor-style = bar
+        background-opacity = 0.75
+        """)
+        let fromGhostty = FantasmaConfigLoader.load(path: missingPath(), ghosttyPath: ghostty)
+        XCTAssertEqual(fromGhostty.cursorStyle, .bar)
+        XCTAssertEqual(fromGhostty.backgroundOpacity, 0.75, accuracy: 0.0001)
+
+        let invalidGhostty = writeTemp("""
+        cursor-style = beam
+        background-opacity = 0.05
+        """)
+        let fromInvalidGhostty = FantasmaConfigLoader.loadWithDiagnostics(path: missingPath(), ghosttyPath: invalidGhostty)
+        XCTAssertTrue(fromInvalidGhostty.diagnostics.isEmpty)
+        XCTAssertEqual(fromInvalidGhostty.config.cursorStyle, .block)
+        XCTAssertEqual(fromInvalidGhostty.config.backgroundOpacity, 1.0, accuracy: 0.0001)
+
+        let fantasmaOverride = writeTemp("""
+        cursor_style = underline
+        background_opacity = 0.9
+        """)
+        let overridden = FantasmaConfigLoader.load(path: fantasmaOverride, ghosttyPath: ghostty)
+        XCTAssertEqual(overridden.cursorStyle, .underline)
+        XCTAssertEqual(overridden.backgroundOpacity, 0.9, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testTerminalSurfaceCursorStyleMapping() {
+        XCTAssertEqual(TerminalSurface.terminalCursorStyle(.block), .block)
+        XCTAssertEqual(TerminalSurface.terminalCursorStyle(.bar), .bar)
+        XCTAssertEqual(TerminalSurface.terminalCursorStyle(.underline), .underline)
+    }
 }
