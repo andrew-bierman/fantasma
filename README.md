@@ -24,14 +24,14 @@ Apple silicon, macOS 14+.
 ## Use
 
 - `fantasma +toggle-float` or your `hotkey` summons the float. Click away, ⌘W or summon again to hide it. It remembers size and position.
-- `fantasma +new-window` opens a tiled window.
-- ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘K clear · ⌘↑ / ⌘↓ previous and next prompt · ⌘, settings.
+- `fantasma +new-window` or ⌘N opens a tiled window.
+- ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘K clear · ⌘↑ / ⌘↓ previous and next prompt (also in the **View** and **Shell** menus) · ⌘, settings.
 - A command you leave running keeps going when the float hides, and Fantasma tells you when a long one ends.
 - The menu-bar ghost opens Settings, toggles the float and checks for updates.
 
 ## Configure
 
-Settings (⌘,) lets you search and preview themes, and writes `~/.config/fantasma/fantasma.conf`. Fantasma also reads theme, font and padding from your Ghostty config. Common keys:
+Settings (⌘,) lets you search and preview themes, and writes `~/.config/fantasma/fantasma.conf`. Fantasma also imports recognized keys (theme, font, padding, copy-on-select, command, and shell-integration) from your Ghostty config. Common keys:
 
 ```
 theme = Dracula
@@ -40,7 +40,7 @@ hotkey = cmd+grave
 clear_on_open = true
 ```
 
-All keys: [docs/configuration.md](docs/configuration.md).
+All keys and CLI actions (`+show-config`, `+list-themes`, `+reload-config`, `--version`): [docs/configuration.md](docs/configuration.md).
 
 yabai — keep the float out of tiling:
 
@@ -54,7 +54,7 @@ yabai -m rule --add app="^Fantasma$" title="^fantasma-float$" manage=off
 swift build -c release && swift test
 ```
 
-Releasing and signing: [docs/RELEASING.md](docs/RELEASING.md).
+Releasing and signing: [docs/RELEASING.md](docs/RELEASING.md) · Roadmap: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 
