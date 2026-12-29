@@ -39,6 +39,13 @@ final class FantasmaCLITests: XCTestCase {
         }
     }
 
+    func testHelpDescribesTogglePin() {
+        XCTAssertTrue(FantasmaCLI.actions.contains("+toggle-pin"))
+        XCTAssertTrue(
+            FantasmaCLI.usageText().contains("+toggle-pin      Keep the float visible when focus is lost")
+        )
+    }
+
     func testVersionFlagsPrintVersionAndExitZero() {
         for flag in ["--version", "-v", "+version"] {
             var stdoutLines: [String] = []
@@ -118,6 +125,9 @@ final class FantasmaCLITests: XCTestCase {
             (["-z"], "Unknown option: -z"),
             (["positional"], "Unknown option: positional"),
             (["+settings", "--extra"], "Unknown option: --extra"),
+            (["+toggle-pin", "--extra"], "Unknown option: --extra"),
+            (["+toggle-pin", "on"], "Unknown option: on"),
+            (["+toggle-pin", "--width", "5"], "Unknown option: --width"),
             (["+reload-config", "--extra"], "Unknown option: --extra"),
             (["+new-window", "--unknown"], "Unknown option: --unknown"),
             (["-AppleLanguages", "(en)", "--unknown"], "Unknown option: --unknown"),
@@ -1098,9 +1108,10 @@ final class FantasmaCLITests: XCTestCase {
     }
 
     func testHappyPathIPCDispatchListThemesAndShowConfigOptionalFields() throws {
-        // +settings, +reload-config, +new-window (no -e), --new-window (no -e)
+        // +settings, +toggle-pin, +reload-config, +new-window (no -e), --new-window (no -e)
         let ipcCases: [([String], IPCAction)] = [
             (["+settings"], .openSettings),
+            (["+toggle-pin"], .togglePin),
             (["+reload-config"], .reloadConfig),
             (["+new-window"], .newWindow),
             (["--new-window"], .newWindow),

@@ -150,6 +150,7 @@ final class AppLifecycleTests: XCTestCase {
 
     func testStillRunningResponseOnlyInvitesRetriesThatAreSafe() {
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .toggleFloat).ok)
+        XCTAssertTrue(AppDelegate.stillRunningResponse(for: .togglePin).ok)
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .newWindow).ok)
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .openSettings).ok)
 

@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// not retry them; a reload is safe to repeat and its outcome is unknown.
     nonisolated static func stillRunningResponse(for action: IPCAction) -> IPCResponse {
         switch action {
-        case .newWindow, .toggleFloat, .openSettings:
+        case .newWindow, .toggleFloat, .togglePin, .openSettings:
             return IPCResponse(ok: true)
         case .reloadConfig:
             return IPCResponse(
@@ -802,6 +802,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return IPCResponse(ok: true)
         case .toggleFloat:
             toggle(oneShotFrame: request.frame?.toFloatFrameState())
+            return IPCResponse(ok: true)
+        case .togglePin:
+            setFloatPinned(!pinned)
             return IPCResponse(ok: true)
         case .openSettings:
             openSettings(nil)
