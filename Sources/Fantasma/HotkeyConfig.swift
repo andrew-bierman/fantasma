@@ -21,11 +21,11 @@ enum HotkeyParseResult: Equatable {
 /// Pure parser turning "cmd+grave"-style strings into Carbon key codes.
 /// No I/O and no side effects, so it is directly unit-testable.
 enum HotkeyParser {
-    /// "cmd+grave", "ctrl+shift+space", "alt+e" → binding. Tokens are
+    /// "cmd+grave", "ctrl+shift+space", "f12" → binding. Tokens are
     /// case-insensitive and may have spaces around `+` ("cmd + grave");
-    /// modifiers are OR'd and at least one is required
-    /// (a modifierless global key would swallow that keystroke in every
-    /// app). Anything unrecognized yields `.invalid`.
+    /// modifiers are OR'd. Only a function key may stand alone: any other
+    /// modifierless global key would swallow that keystroke in every app.
+    /// Anything unrecognized yields `.invalid`.
     static func parse(_ raw: String) -> HotkeyParseResult {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .disabled }
@@ -43,7 +43,9 @@ enum HotkeyParser {
             }
             modifiers |= flag
         }
-        guard modifiers != 0, let keyCode = keyCode(for: keyToken) else {
+        guard let keyCode = keyCode(for: keyToken),
+              modifiers != 0 || functionKeyCodes[keyToken] != nil
+        else {
             return .invalid(trimmed)
         }
         return .hotkey(HotkeyBinding(modifiers: modifiers, keyCode: keyCode))
@@ -51,7 +53,7 @@ enum HotkeyParser {
 
     private static func modifier(_ token: String) -> UInt32? {
         switch token {
-        case "cmd", "command": return UInt32(cmdKey)
+        case "cmd", "command", "super": return UInt32(cmdKey)
         case "ctrl", "control": return UInt32(controlKey)
         case "alt", "opt", "option": return UInt32(optionKey)
         case "shift": return UInt32(shiftKey)
@@ -100,17 +102,63 @@ enum HotkeyParser {
         "8": kVK_ANSI_8,
         "9": kVK_ANSI_9,
         "grave": kVK_ANSI_Grave,
+        "backtick": kVK_ANSI_Grave,
+        "backquote": kVK_ANSI_Grave,
         "escape": kVK_Escape,
+        "esc": kVK_Escape,
         "tab": kVK_Tab,
         "space": kVK_Space,
+        "return": kVK_Return,
+        "enter": kVK_Return,
+        "delete": kVK_Delete,
+        "backspace": kVK_Delete,
+        "forwarddelete": kVK_ForwardDelete,
+        "up": kVK_UpArrow,
+        "down": kVK_DownArrow,
+        "left": kVK_LeftArrow,
+        "right": kVK_RightArrow,
+        "home": kVK_Home,
+        "end": kVK_End,
+        "pageup": kVK_PageUp,
+        "pagedown": kVK_PageDown,
         "minus": kVK_ANSI_Minus,
         "equal": kVK_ANSI_Equal,
         "comma": kVK_ANSI_Comma,
         "period": kVK_ANSI_Period,
+        "slash": kVK_ANSI_Slash,
+        "backslash": kVK_ANSI_Backslash,
+        "semicolon": kVK_ANSI_Semicolon,
+        "quote": kVK_ANSI_Quote,
+        "leftbracket": kVK_ANSI_LeftBracket,
+        "rightbracket": kVK_ANSI_RightBracket,
+    ]
+
+    /// Kept apart from `keyCodes` because these need no modifier.
+    private static let functionKeyCodes: [String: Int] = [
+        "f1": kVK_F1,
+        "f2": kVK_F2,
+        "f3": kVK_F3,
+        "f4": kVK_F4,
+        "f5": kVK_F5,
+        "f6": kVK_F6,
+        "f7": kVK_F7,
+        "f8": kVK_F8,
+        "f9": kVK_F9,
+        "f10": kVK_F10,
+        "f11": kVK_F11,
+        "f12": kVK_F12,
+        "f13": kVK_F13,
+        "f14": kVK_F14,
+        "f15": kVK_F15,
+        "f16": kVK_F16,
+        "f17": kVK_F17,
+        "f18": kVK_F18,
+        "f19": kVK_F19,
+        "f20": kVK_F20,
     ]
 
     private static func keyCode(for token: String) -> UInt32? {
-        keyCodes[token].map(UInt32.init)
+        (keyCodes[token] ?? functionKeyCodes[token]).map { UInt32($0) }
     }
 
     /// Whether a config reload must rebind the global hotkey. Compares the
