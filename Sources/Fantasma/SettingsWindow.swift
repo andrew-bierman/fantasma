@@ -96,7 +96,7 @@ private struct SettingsForm: View {
                     TextField("Show or hide shortcut", text: $values.hotkey, prompt: Text("cmd+grave"))
                     Text("""
                     Join cmd, ctrl, alt or shift to a key with +. Keys are letters, digits, f1 to f20, grave, space, \
-                    tab, return, escape, delete, up, down, left, right, home, end, pageup, pagedown and punctuation \
+                    tab, return, escape, backspace, forwarddelete, up, down, left, right, home, end, pageup, pagedown and punctuation \
                     names such as backslash. Only f1 to f20 work alone.
                     """)
                         .font(.footnote)

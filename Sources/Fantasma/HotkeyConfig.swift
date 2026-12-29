@@ -110,7 +110,6 @@ enum HotkeyParser {
         "space": kVK_Space,
         "return": kVK_Return,
         "enter": kVK_Return,
-        "delete": kVK_Delete,
         "backspace": kVK_Delete,
         "forwarddelete": kVK_ForwardDelete,
         "up": kVK_UpArrow,

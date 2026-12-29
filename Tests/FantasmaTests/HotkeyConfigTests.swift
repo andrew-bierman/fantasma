@@ -80,7 +80,7 @@ final class HotkeyConfigTests: XCTestCase {
             "leftbracket": kVK_ANSI_LeftBracket,
             "rightbracket": kVK_ANSI_RightBracket,
             "return": kVK_Return,
-            "delete": kVK_Delete,
+            "backspace": kVK_Delete,
             "forwarddelete": kVK_ForwardDelete,
             "up": kVK_UpArrow,
             "down": kVK_DownArrow,
@@ -120,7 +120,7 @@ final class HotkeyConfigTests: XCTestCase {
             )
         }
         XCTAssertEqual(parse(" F12 "), parse("f12"))
-        for raw in ["f0", "f21", "cmd+f21", "f01", "+f12", "f12+"] {
+        for raw in ["cmd+delete", "f0", "f21", "cmd+f21", "f01", "+f12", "f12+"] {
             XCTAssertEqual(parse(raw), .invalid(raw))
         }
     }
@@ -131,7 +131,6 @@ final class HotkeyConfigTests: XCTestCase {
             "backtick": "grave",
             "backquote": "grave",
             "enter": "return",
-            "backspace": "delete",
         ]
         for (alias, name) in aliases {
             // Two unknown names carry different raw values, so equality
