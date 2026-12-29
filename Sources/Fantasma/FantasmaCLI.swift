@@ -273,6 +273,7 @@ enum FantasmaCLI {
           --height <n>     One-shot float height override (with +toggle-float)
           --x <n>          One-shot float X coordinate override (with +toggle-float)
           --y <n>          One-shot float Y coordinate override (with +toggle-float)
+          --json           Output JSON (with +show-config or +list-themes)
         """
     }
 
@@ -364,21 +365,26 @@ enum FantasmaCLI {
                     stderr: stderr
                 )
             case "+show-config":
-                if let extra = rest.first {
-                    return reportParseError(.unknownOption(extra), stderr: stderr)
+                switch parseJSONFlag(rest) {
+                case .failure(let error):
+                    return reportParseError(error, stderr: stderr)
+                case .success(let json):
+                    return printShowConfig(
+                        configPath: configPath,
+                        ghosttyPath: ghosttyPath,
+                        json: json,
+                        stdout: stdout,
+                        stderr: stderr
+                    )
                 }
-                return printShowConfig(
-                    configPath: configPath,
-                    ghosttyPath: ghosttyPath,
-                    stdout: stdout,
-                    stderr: stderr
-                )
             case "+list-themes":
-                if let extra = rest.first {
-                    return reportParseError(.unknownOption(extra), stderr: stderr)
+                switch parseJSONFlag(rest) {
+                case .failure(let error):
+                    return reportParseError(error, stderr: stderr)
+                case .success(let json):
+                    printThemes(json: json, stdout: stdout)
+                    return 0
                 }
-                printThemes(stdout: stdout)
-                return 0
             case "+verify-bundle":
                 if let extra = rest.first {
                     return reportParseError(.unknownOption(extra), stderr: stderr)
@@ -658,15 +664,147 @@ enum FantasmaCLI {
         }
     }
 
+    private struct ShowConfigJSON: Encodable, Sendable {
+        struct ConfigFields: Encodable, Sendable {
+            let theme: String
+            let fontSize: Int
+            let padding: Int
+            let clearOnOpen: Bool
+            let copyOnSelect: Bool
+            let normalTitleBar: Bool
+            let menuBarIcon: Bool
+            let linkUrl: Bool
+            let rememberFrame: Bool
+            let shellIntegration: Bool
+            let notifyAfter: Int
+            let fontFamily: String?
+            let themeLight: String?
+            let themeDark: String?
+            let floatWidth: Int?
+            let floatHeight: Int?
+            let floatX: Int?
+            let floatY: Int?
+            let hotkey: String?
+            let command: String?
+
+            enum CodingKeys: String, CodingKey {
+                case theme
+                case fontSize = "font_size"
+                case padding
+                case clearOnOpen = "clear_on_open"
+                case copyOnSelect = "copy_on_select"
+                case normalTitleBar = "normal_title_bar"
+                case menuBarIcon = "menu_bar_icon"
+                case linkUrl = "link_url"
+                case rememberFrame = "remember_frame"
+                case shellIntegration = "shell_integration"
+                case notifyAfter = "notify_after"
+                case fontFamily = "font_family"
+                case themeLight = "theme_light"
+                case themeDark = "theme_dark"
+                case floatWidth = "float_width"
+                case floatHeight = "float_height"
+                case floatX = "float_x"
+                case floatY = "float_y"
+                case hotkey
+                case command
+            }
+        }
+
+        struct DiagnosticJSON: Encodable, Sendable {
+            let path: String
+            let line: Int?
+            let severity: String
+            let kind: String
+            let key: String?
+            let message: String
+        }
+
+        let path: String
+        let primaryReadable: Bool
+        let config: ConfigFields
+        let diagnostics: [DiagnosticJSON]
+
+        enum CodingKeys: String, CodingKey {
+            case path
+            case primaryReadable = "primary_readable"
+            case config
+            case diagnostics
+        }
+    }
+
+    private static func parseJSONFlag(_ arguments: [String]) -> Result<Bool, ParseError> {
+        var json = false
+        for arg in arguments {
+            if arg == "--json" {
+                json = true
+            } else {
+                return .failure(.unknownOption(arg))
+            }
+        }
+        return .success(json)
+    }
+
+    private static func encodeJSON<T: Encodable>(_ value: T, fallback: String = "{}") -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(value),
+              let string = String(data: data, encoding: .utf8) else {
+            return fallback
+        }
+        return string
+    }
+
     private static func printShowConfig(
         configPath: String?,
         ghosttyPath: String?,
+        json: Bool,
         stdout: (String) -> Void,
         stderr: (String) -> Void
     ) -> Int32 {
         let result = FantasmaConfigLoader.loadWithDiagnostics(path: configPath, ghosttyPath: ghosttyPath)
         let config = result.config
         let resolvedPath = ((configPath ?? FantasmaConfigLoader.defaultPath) as NSString).expandingTildeInPath
+        if json {
+            let payload = ShowConfigJSON(
+                path: resolvedPath,
+                primaryReadable: result.primaryReadable,
+                config: ShowConfigJSON.ConfigFields(
+                    theme: config.theme,
+                    fontSize: config.fontSize,
+                    padding: config.padding,
+                    clearOnOpen: config.clearOnOpen,
+                    copyOnSelect: config.copyOnSelect,
+                    normalTitleBar: config.normalTitleBar,
+                    menuBarIcon: config.menuBarIcon,
+                    linkUrl: config.linkUrl,
+                    rememberFrame: config.rememberFrame,
+                    shellIntegration: config.shellIntegration,
+                    notifyAfter: config.notifyAfter,
+                    fontFamily: config.fontFamily,
+                    themeLight: config.themeLight,
+                    themeDark: config.themeDark,
+                    floatWidth: config.floatWidth,
+                    floatHeight: config.floatHeight,
+                    floatX: config.floatX,
+                    floatY: config.floatY,
+                    hotkey: config.hotkey.isEmpty ? nil : config.hotkey,
+                    command: config.command
+                ),
+                diagnostics: result.diagnostics.map { diagnostic in
+                    ShowConfigJSON.DiagnosticJSON(
+                        path: resolvedPath,
+                        line: diagnostic.line,
+                        severity: diagnostic.kind == .unreadableFile ? "error" : "warning",
+                        kind: diagnostic.kind.rawValue,
+                        key: diagnostic.key,
+                        message: diagnostic.message
+                    )
+                }
+            )
+            stdout(encodeJSON(payload))
+            return result.primaryReadable ? 0 : 1
+        }
         for diagnostic in result.diagnostics {
             stderr(formatDiagnostic(diagnostic, path: resolvedPath))
         }
@@ -704,7 +842,11 @@ enum FantasmaCLI {
         return "\(path): \(severity): \(diagnostic.message)"
     }
 
-    private static func printThemes(stdout: (String) -> Void) {
+    private static func printThemes(json: Bool, stdout: (String) -> Void) {
+        if json {
+            stdout(encodeJSON(ThemeCatalog.bundled.themes.map(\.name), fallback: "[]"))
+            return
+        }
         for theme in ThemeCatalog.bundled.themes {
             stdout(theme.name)
         }
