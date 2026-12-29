@@ -48,4 +48,34 @@ final class AppMenusTests: XCTestCase {
         let settings = try XCTUnwrap(all.first { $0.title == "Settings…" })
         XCTAssertTrue(delegate.validateMenuItem(settings))
     }
+
+    func testBothMenusShowAndChangeThePin() throws {
+        let delegate = AppDelegate()
+        for menu in [AppMenus.main(target: delegate), AppMenus.status(target: delegate)] {
+            let item = try XCTUnwrap(items(in: menu).first { $0.title == "Keep Float Visible" })
+            XCTAssertTrue(item.target === delegate)
+            XCTAssertEqual(item.action, #selector(AppDelegate.togglePinFromMenu(_:)))
+
+            for pinned in [false, true, false] {
+                delegate.setFloatPinned(pinned)
+                XCTAssertTrue(delegate.validateMenuItem(item))
+                XCTAssertEqual(item.state, pinned ? .on : .off)
+            }
+        }
+    }
+
+    func testPinShortcutIsShownOnceAndMatchesTheHandledKey() throws {
+        let delegate = AppDelegate()
+        let pinItems = items(in: AppMenus.main(target: delegate)).filter {
+            AppDelegate.isTogglePinShortcut(
+                characters: $0.keyEquivalent, modifierFlags: $0.keyEquivalentModifierMask
+            )
+        }
+        XCTAssertEqual(pinItems.map(\.title), ["Keep Float Visible"])
+
+        let statusItem = try XCTUnwrap(
+            items(in: AppMenus.status(target: delegate)).first { $0.title == "Keep Float Visible" }
+        )
+        XCTAssertEqual(statusItem.keyEquivalent, "")
+    }
 }
