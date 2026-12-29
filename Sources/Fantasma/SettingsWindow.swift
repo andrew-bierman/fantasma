@@ -77,7 +77,9 @@ private struct SettingsForm: View {
                         }
                         ForEach(fontFamilies, id: \.self) { Text($0).tag($0) }
                     }
-                    Text("Themes apply to open terminals. A new font applies to terminals opened later.")
+                    TextField("Padding (pt)", text: $values.padding, prompt: Text("8"))
+                        .accessibilityIdentifier("settings-padding")
+                    Text("Themes apply to open terminals. A new font or padding applies to terminals opened later.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -92,6 +94,13 @@ private struct SettingsForm: View {
                 }
                 Section("Floater") {
                     TextField("Show or hide shortcut", text: $values.hotkey, prompt: Text("cmd+grave"))
+                    Text("""
+                    Join cmd, ctrl, alt or shift to a key with +. Keys are letters, digits, f1 to f20, grave, space, \
+                    tab, return, escape, delete, up, down, left, right, home, end, pageup, pagedown and punctuation \
+                    names such as backslash. Only f1 to f20 work alone.
+                    """)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
                     Toggle("Keep shell when hidden", isOn: $values.keepShell)
                     Toggle("Remember size and position", isOn: $values.rememberFrame)
                     TextField("Width (pt)", text: $values.width, prompt: Text("560"))
@@ -99,6 +108,24 @@ private struct SettingsForm: View {
                     TextField("Left offset (pt)", text: $values.x, prompt: Text("Centered"))
                     TextField("Top offset (pt)", text: $values.y, prompt: Text("110"))
                     Text("Set both offsets for custom placement. Size and placement changes apply on relaunch.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Terminal") {
+                    Toggle("Copy on select", isOn: $values.copyOnSelect)
+                        .accessibilityIdentifier("settings-copy-on-select")
+                    Toggle("Open links on ⌘-click", isOn: $values.linkUrl)
+                        .accessibilityIdentifier("settings-link-url")
+                    Toggle("Shell integration (zsh)", isOn: $values.shellIntegration)
+                        .accessibilityIdentifier("settings-shell-integration")
+                    Text("These apply to terminals opened later. Notices for long commands need shell integration.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section("Tiled windows") {
+                    Toggle("Show title bar", isOn: $values.normalTitleBar)
+                        .accessibilityIdentifier("settings-normal-title-bar")
+                    Text("Applies to windows opened later.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

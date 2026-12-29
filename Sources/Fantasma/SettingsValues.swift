@@ -27,6 +27,11 @@ struct SettingsValues: Equatable {
     var fontSize: String
     /// Empty means the engine's own font.
     var fontFamily: String
+    var padding: String
+    var copyOnSelect: Bool
+    var linkUrl: Bool
+    var shellIntegration: Bool
+    var normalTitleBar: Bool
 
     init(_ config: FantasmaConfig) {
         menuBarIcon = config.menuBarIcon
@@ -45,13 +50,18 @@ struct SettingsValues: Equatable {
         usesThemePair = config.themeLight != nil || config.themeDark != nil
         fontSize = String(config.fontSize)
         fontFamily = config.fontFamily ?? ""
+        padding = String(config.padding)
+        copyOnSelect = config.copyOnSelect
+        linkUrl = config.linkUrl
+        shellIntegration = config.shellIntegration
+        normalTitleBar = config.normalTitleBar
     }
 
     func changes(from original: Self) throws -> [String: String] {
         let sanitizedHotkey = Self.sanitize(hotkey)
         let sanitizedOriginalHotkey = Self.sanitize(original.hotkey)
         if sanitizedHotkey != sanitizedOriginalHotkey, case .invalid = HotkeyParser.parse(sanitizedHotkey) {
-            throw ValidationError("Enter a shortcut such as cmd+grave, or leave it blank.")
+            throw ValidationError("Enter a shortcut such as cmd+grave or f12, or leave it blank.")
         }
         if x != original.x || y != original.y {
             try Self.validateNumber(x, label: "Left offset")
@@ -81,9 +91,12 @@ struct SettingsValues: Equatable {
         if fontSize != original.fontSize {
             try Self.validateNumber(fontSize, label: "Font size", minimum: 1)
         }
+        if padding != original.padding {
+            try Self.validateNumber(padding, label: "Padding", minimum: 0)
+        }
 
-        var result: [String: String] = [:]
-        for (key, new, old) in [
+        // The written type keeps this long literal quick to type-check.
+        let settings: [(key: String, new: String, old: String)] = [
             ("menu_bar_icon", String(menuBarIcon), String(original.menuBarIcon)),
             ("clear_on_open", String(!keepShell), String(!original.keepShell)),
             ("remember_frame", String(rememberFrame), String(original.rememberFrame)),
@@ -99,7 +112,14 @@ struct SettingsValues: Equatable {
             ("theme_dark", usesThemePair ? themeDark : "", original.usesThemePair ? original.themeDark : ""),
             ("font_size", fontSize, original.fontSize),
             ("font_family", fontFamily, original.fontFamily),
-        ] {
+            ("padding", padding, original.padding),
+            ("copy_on_select", String(copyOnSelect), String(original.copyOnSelect)),
+            ("link_url", String(linkUrl), String(original.linkUrl)),
+            ("shell_integration", String(shellIntegration), String(original.shellIntegration)),
+            ("normal_title_bar", String(normalTitleBar), String(original.normalTitleBar)),
+        ]
+        var result: [String: String] = [:]
+        for (key, new, old) in settings {
             let sanitizedNew = Self.sanitize(new)
             let sanitizedOld = Self.sanitize(old)
             if sanitizedNew != sanitizedOld {
