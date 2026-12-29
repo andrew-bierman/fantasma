@@ -32,7 +32,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ringBell: { TerminalSurface.ringBell() }
     )
     private var normalWindows: [NormalWindowController] = []
-    private let pinned: Bool
+    /// Keeps the float up when it loses focus. Starts from `--pin`.
+    private(set) var pinned: Bool
     private let launchCommandOverride: String?
     private var config = FantasmaConfigLoader.load()
     private lazy var globalHotkey = GlobalHotkey { [weak self] in self?.toggle() }
@@ -218,6 +219,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Matches Shift+Cmd+P with the same tolerance as `commandShortcutAction`.
+    /// Matched here for the same reason: the menu bar would get the key after
+    /// the engine.
+    nonisolated static func isTogglePinShortcut(
+        characters: String?,
+        modifierFlags: NSEvent.ModifierFlags
+    ) -> Bool {
+        let flags = modifierFlags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.function, .capsLock])
+        return flags == [.command, .shift] && characters?.lowercased() == "p"
+    }
+
+    /// Whether unpinning must hide the float itself. A visible float without
+    /// the keyboard has no focus loss left to hide it. One still being summoned
+    /// is left to the summon, which ends with the float focused.
+    nonisolated static func shouldHideOnUnpin(
+        floatVisible: Bool,
+        floatIsKey: Bool,
+        appIsActive: Bool,
+        isSummoning: Bool
+    ) -> Bool {
+        floatVisible && !isSummoning && !(floatIsKey && appIsActive)
+    }
+
     init(commandOverride: String? = nil, pinned: Bool = false) {
         self.launchCommandOverride = commandOverride
         self.pinned = pinned
@@ -335,6 +361,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 return nil
             }
 
+            if Self.isTogglePinShortcut(characters: characters, modifierFlags: event.modifierFlags) {
+                // A held key must not flip the pin back and forth.
+                if !event.isARepeat { self.togglePinFromMenu(nil) }
+                return nil
+            }
+
             guard let action = Self.commandShortcutAction(
                 characters: characters,
                 modifierFlags: event.modifierFlags
@@ -410,6 +442,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc func toggleFloatFromMenu(_ sender: Any?) {
         toggle()
+    }
+
+    @objc func togglePinFromMenu(_ sender: Any?) {
+        setFloatPinned(!pinned)
     }
 
     @objc func newWindowFromMenu(_ sender: Any?) {
@@ -1141,6 +1177,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hide()
         } else {
             show(oneShotFrame: oneShotFrame)
+        }
+    }
+
+    /// Pins or unpins the float for the rest of this run. A hidden float stays
+    /// hidden either way.
+    func setFloatPinned(_ on: Bool) {
+        guard on != pinned else { return }
+        pinned = on
+        fantasmaLog(on ? "float pinned" : "float unpinned")
+        guard !on, let window, window.isVisible else { return }
+        let isSummoning = activationRetry != nil || armHold != nil
+        if Self.shouldHideOnUnpin(
+            floatVisible: window.isVisible,
+            floatIsKey: window.isKeyWindow,
+            appIsActive: NSApp.isActive,
+            isSummoning: isSummoning
+        ) {
+            hide()
+        } else if !gate.armed, !isSummoning {
+            // Clicking into a pinned float does not finish a summon that gave
+            // up; finish it now so the next focus loss hides the float.
+            activateAttempt()
         }
     }
 
