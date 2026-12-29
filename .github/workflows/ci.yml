@@ -14,6 +14,9 @@ permissions:
 # job relies on the Accessibility grants baked into it.
 # The group is namespaced to this workflow: a shared `ci-${{ github.ref }}`
 # string let another workflow's run cancel build-test before it started.
+#
+# The SwiftPM cache rolls: each push to main saves one under its own commit, and
+# every run restores the newest match. Pull requests never save one.
 concurrency:
   group: ci-build-test-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -64,14 +67,17 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: bash .github/scripts/test-live-installer.sh
 
-      - name: Cache SwiftPM + XCFramework
-        uses: actions/cache@v4
+      - name: Restore SwiftPM + XCFramework cache
+        id: spm-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             .build
             ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift', 'scripts/build-app.sh') }}-${{ github.sha }}
+          restore-keys: |
+            spm-${{ runner.os }}-${{ hashFiles('Package.resolved', 'Package.swift', 'scripts/build-app.sh') }}-
+            spm-${{ runner.os }}-
 
       # New Mac accounts use zsh; the runner image's account uses bash. The empty
       # file stops zsh asking a new user to set one up.
@@ -88,6 +94,16 @@ jobs:
 
       - name: Bundle assembly
         run: scripts/build-app.sh
+
+      # After the release build, so the cache holds debug and release output.
+      - name: Save SwiftPM + XCFramework cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .build
+            ~/Library/Caches/org.swift.swiftpm
+          key: ${{ steps.spm-cache.outputs.cache-primary-key }}
 
       - name: Bundle & CLI E2E
         env:
