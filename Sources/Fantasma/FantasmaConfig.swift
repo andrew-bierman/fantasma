@@ -34,6 +34,15 @@ struct FantasmaConfig: Equatable {
     var shellIntegration = true
     /// Seconds a command must run before its end is announced; 0 is never.
     var notifyAfter = 10
+
+    enum CursorStyle: String, Equatable, CaseIterable {
+        case block
+        case bar
+        case underline
+    }
+
+    var cursorStyle: CursorStyle = .block
+    var backgroundOpacity: Double = 1.0
 }
 
 struct ConfigDiagnostic: Equatable {
@@ -152,6 +161,11 @@ enum FantasmaConfigLoader {
         # Notify when a command that ran this many seconds ends while you are
         # elsewhere (0 turns it off)
         # notify_after = 10
+
+        # Cursor shape (block, bar, or underline)
+        # cursor_style = block
+        # Terminal background opacity (0.1 to 1.0)
+        # background_opacity = 1.0
         """
     }
 
@@ -443,6 +457,12 @@ enum FantasmaConfigLoader {
         } else if let paddingY = parseGhosttyPadding(ghosttyValues["window_padding_y"]) {
             values["padding"] = String(paddingY)
         }
+        if let cursorStyle = parseCursorStyle(ghosttyValues["cursor_style"]) {
+            values["cursor_style"] = cursorStyle.rawValue
+        }
+        if let opacity = parseBackgroundOpacity(ghosttyValues["background_opacity"]) {
+            values["background_opacity"] = String(opacity)
+        }
     }
 
     private static func normalizeGhosttyCommand(_ raw: String) -> String? {
@@ -530,6 +550,8 @@ enum FantasmaConfigLoader {
         "command",
         "shell_integration",
         "notify_after",
+        "cursor_style",
+        "background_opacity",
     ]
 
     /// Keys where an explicit empty assignment (`key =` or `key = ""`) is
@@ -579,6 +601,10 @@ enum FantasmaConfigLoader {
                 return false
             }
             return true
+        case "cursor_style":
+            return parseCursorStyle(value) != nil
+        case "background_opacity":
+            return parseBackgroundOpacity(value) != nil
         default:
             return true
         }
@@ -862,6 +888,12 @@ enum FantasmaConfigLoader {
         if let command = values["command"]?.trimmingCharacters(in: .whitespaces), !command.isEmpty {
             config.command = command
         }
+        if let style = parseCursorStyle(values["cursor_style"]) {
+            config.cursorStyle = style
+        }
+        if let opacity = parseBackgroundOpacity(values["background_opacity"]) {
+            config.backgroundOpacity = opacity
+        }
         return config
     }
 
@@ -883,6 +915,22 @@ enum FantasmaConfigLoader {
 
     private static func nonNegativeInt(_ value: String?) -> Int? {
         guard let number = value.flatMap(Int.init), number >= 0 else { return nil }
+        return number
+    }
+
+    private static func parseCursorStyle(_ value: String?) -> FantasmaConfig.CursorStyle? {
+        guard let raw = value?.trimmingCharacters(in: .whitespaces).lowercased() else {
+            return nil
+        }
+        return FantasmaConfig.CursorStyle(rawValue: raw)
+    }
+
+    private static func parseBackgroundOpacity(_ value: String?) -> Double? {
+        guard let raw = value?.trimmingCharacters(in: .whitespaces),
+              let number = Double(raw),
+              number.isFinite,
+              (0.1...1.0).contains(number)
+        else { return nil }
         return number
     }
 }

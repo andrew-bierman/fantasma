@@ -49,6 +49,14 @@ final class TerminalSurface: NSObject {
 
     private static let termName = "xterm-256color"
 
+    static func terminalCursorStyle(_ style: FantasmaConfig.CursorStyle) -> TerminalCursorStyle {
+        switch style {
+        case .block: return .block
+        case .bar: return .bar
+        case .underline: return .underline
+        }
+    }
+
     init(
         frame: NSRect,
         config: FantasmaConfig,
@@ -64,7 +72,8 @@ final class TerminalSurface: NSObject {
             configSource: .none,
             theme: theme,
             terminalConfiguration: TerminalConfiguration { builder in
-                builder.withCursorStyle(.block)
+                builder.withCursorStyle(Self.terminalCursorStyle(config.cursorStyle))
+                builder.withBackgroundOpacity(config.backgroundOpacity)
                 // The engine returns to this size on ⌘0 and on every config
                 // update, theme changes included; without it, it uses 14.
                 builder.withFontSize(Float(config.fontSize))
