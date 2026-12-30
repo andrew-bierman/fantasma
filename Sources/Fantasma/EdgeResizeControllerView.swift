@@ -5,7 +5,7 @@ import AppKit
 /// without a title bar (KTD11), and a full-bleed terminal consumes every
 /// click, so moving requires a modifier (Cmd+drag anywhere).
 final class EdgeResizeControllerView: NSView {
-    private static let thickness: CGFloat = 8
+    static let thickness: CGFloat = 8
 
     struct Edges: OptionSet {
         let rawValue: Int
@@ -73,9 +73,9 @@ final class EdgeResizeControllerView: NSView {
 
     static func edges(at local: NSPoint, in bounds: NSRect) -> Edges {
         var edges: Edges = []
-        if local.x <= thickness { edges.insert(.left) }
+        if local.x <= bounds.minX + thickness { edges.insert(.left) }
         if local.x >= bounds.maxX - thickness { edges.insert(.right) }
-        if local.y <= thickness { edges.insert(.bottom) }
+        if local.y <= bounds.minY + thickness { edges.insert(.bottom) }
         if local.y >= bounds.maxY - thickness { edges.insert(.top) }
         return edges
     }
@@ -114,26 +114,55 @@ final class EdgeResizeControllerView: NSView {
         )
     }
 
-    /// Applies a screen-space drag delta (`+x` right, `+y` up) to the start
-    /// frame for the given edges, anchoring the opposite edge(s).
-    static func resize(_ window: NSWindow, from startFrame: NSRect, delta: NSPoint, edges: Edges, minSize: NSSize) {
+    /// Computes the resized frame by applying a screen-space drag delta (`+x`
+    /// right, `+y` up) to `startFrame` for `edges`, anchoring the opposite
+    /// edge(s) and clamping width/height to `[minSize, maxSize]`.
+    static func resizedFrame(
+        from startFrame: NSRect,
+        delta: NSPoint,
+        edges: Edges,
+        minSize: NSSize,
+        maxSize: NSSize? = nil
+    ) -> NSRect {
         var minX = startFrame.minX, minY = startFrame.minY
         var width = startFrame.width, height = startFrame.height
 
         if edges.contains(.left) {
-            width = max(minSize.width, startFrame.width - delta.x)
+            width = clampedLength(startFrame.width - delta.x, min: minSize.width, max: maxSize?.width)
             minX = startFrame.maxX - width
         } else if edges.contains(.right) {
-            width = max(minSize.width, startFrame.width + delta.x)
+            width = clampedLength(startFrame.width + delta.x, min: minSize.width, max: maxSize?.width)
         }
 
         if edges.contains(.bottom) {
-            height = max(minSize.height, startFrame.height - delta.y)
+            height = clampedLength(startFrame.height - delta.y, min: minSize.height, max: maxSize?.height)
             minY = startFrame.maxY - height
         } else if edges.contains(.top) {
-            height = max(minSize.height, startFrame.height + delta.y)
+            height = clampedLength(startFrame.height + delta.y, min: minSize.height, max: maxSize?.height)
         }
 
-        window.setFrame(NSRect(x: minX, y: minY, width: width, height: height), display: true)
+        return NSRect(x: minX, y: minY, width: width, height: height)
+    }
+
+    private static func clampedLength(_ value: CGFloat, min minValue: CGFloat, max maxValue: CGFloat?) -> CGFloat {
+        let lowerBounded = Swift.max(minValue, value)
+        if let maxValue {
+            return Swift.min(Swift.max(minValue, maxValue), lowerBounded)
+        }
+        return lowerBounded
+    }
+
+    /// Applies a screen-space drag delta (`+x` right, `+y` up) to the start
+    /// frame for the given edges, anchoring the opposite edge(s).
+    static func resize(
+        _ window: NSWindow,
+        from startFrame: NSRect,
+        delta: NSPoint,
+        edges: Edges,
+        minSize: NSSize,
+        maxSize: NSSize? = nil
+    ) {
+        let frame = resizedFrame(from: startFrame, delta: delta, edges: edges, minSize: minSize, maxSize: maxSize)
+        window.setFrame(frame, display: true)
     }
 }

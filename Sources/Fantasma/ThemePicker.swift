@@ -36,28 +36,59 @@ struct ThemePicker: View {
     }
 }
 
+/// Pure state for `ThemeList` filtering, highlight tracking, and keyboard navigation.
+struct ThemeListState {
+    let catalog: ThemeCatalog
+    private(set) var query: String = ""
+    private(set) var highlighted: String?
+
+    init(current: String, catalog: ThemeCatalog = .bundled) {
+        self.catalog = catalog
+        self.highlighted = catalog.theme(named: current)?.name
+    }
+
+    var filteredThemes: [GhosttyThemeDefinition] {
+        catalog.search(query)
+    }
+
+    mutating func updateQuery(_ newQuery: String) {
+        query = newQuery
+        highlighted = filteredThemes.first?.name
+    }
+
+    mutating func move(_ step: Int) {
+        let themes = filteredThemes
+        guard !themes.isEmpty else { return }
+        let index = themes.firstIndex { $0.name == highlighted }
+        let next = index.map { min(max($0 + step, 0), themes.count - 1) } ?? 0
+        highlighted = themes[next].name
+    }
+}
+
 private struct ThemeList: View {
     let pick: (String) -> Void
-    @State private var query = ""
-    @State private var highlighted: String?
+    @State private var state: ThemeListState
 
     init(current: String, pick: @escaping (String) -> Void) {
         self.pick = pick
-        _highlighted = State(initialValue: ThemeCatalog.bundled.theme(named: current)?.name)
+        _state = State(initialValue: ThemeListState(current: current))
     }
 
     var body: some View {
-        let themes = ThemeCatalog.bundled.search(query)
+        let themes = state.filteredThemes
         VStack(spacing: 0) {
             ThemeSearchField(
-                text: $query,
-                move: { step in move(step, in: themes) },
-                submit: { if let highlighted { pick(highlighted) } }
+                text: Binding(
+                    get: { state.query },
+                    set: { state.updateQuery($0) }
+                ),
+                move: { step in state.move(step) },
+                submit: { if let highlighted = state.highlighted { pick(highlighted) } }
             )
             .padding(10)
             Divider()
             if themes.isEmpty {
-                Text("No themes match “\(query)”.")
+                Text("No themes match “\(state.query)”.")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -65,28 +96,18 @@ private struct ThemeList: View {
                     ScrollView {
                         LazyVStack(spacing: 0) {
                             ForEach(themes) { theme in
-                                ThemeRow(theme: theme, isHighlighted: theme.name == highlighted) {
+                                ThemeRow(theme: theme, isHighlighted: theme.name == state.highlighted) {
                                     pick(theme.name)
                                 }
                             }
                         }
                     }
-                    .onAppear { if let highlighted { proxy.scrollTo(highlighted, anchor: .center) } }
-                    .onChange(of: highlighted) { _, name in if let name { proxy.scrollTo(name) } }
+                    .onAppear { if let highlighted = state.highlighted { proxy.scrollTo(highlighted, anchor: .center) } }
+                    .onChange(of: state.highlighted) { _, name in if let name { proxy.scrollTo(name) } }
                 }
             }
         }
         .frame(width: 320, height: 340)
-        .onChange(of: query) { _, query in
-            highlighted = ThemeCatalog.bundled.search(query).first?.name
-        }
-    }
-
-    private func move(_ step: Int, in themes: [GhosttyThemeDefinition]) {
-        guard !themes.isEmpty else { return }
-        let index = themes.firstIndex { $0.name == highlighted }
-        let next = index.map { min(max($0 + step, 0), themes.count - 1) } ?? 0
-        highlighted = themes[next].name
     }
 }
 
