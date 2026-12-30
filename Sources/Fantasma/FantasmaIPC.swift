@@ -6,6 +6,7 @@ import Security
 enum IPCAction: String, Codable, Equatable, Sendable {
     case newWindow = "new-window"
     case toggleFloat = "toggle-float"
+    case togglePin = "toggle-pin"
     case openSettings = "open-settings"
     case reloadConfig = "reload-config"
 }
@@ -92,7 +93,7 @@ struct IPCRequest: Codable, Equatable, Sendable {
                     return .failure(.invalidRequest("Frame override must specify at least one field."))
                 }
             }
-        case .openSettings, .reloadConfig:
+        case .togglePin, .openSettings, .reloadConfig:
             guard command == nil, frame == nil else {
                 return .failure(.invalidRequest("Action \(action.rawValue) does not accept extra fields."))
             }

@@ -3,7 +3,7 @@ import Foundation
 import GhosttyTerminal
 
 /// The binary doubles as a CLI (mirroring Ghostty's `+action` convention):
-/// `fantasma +new-window`, `+toggle-float`, `+show-config`, `+list-themes`,
+/// `fantasma +new-window`, `+toggle-float`, `+toggle-pin`, `+show-config`, `+list-themes`,
 /// `+settings`, `+reload-config`, `+verify-bundle`, `+version` (`--version` / `-v`),
 /// `+help` (`--help` / `-h`).
 /// Actions are sent synchronously over a peer-authenticated per-user Unix
@@ -38,6 +38,7 @@ enum FantasmaCLI {
     static let actions = [
         "+new-window",
         "+toggle-float",
+        "+toggle-pin",
         "+settings",
         "+show-config",
         "+list-themes",
@@ -254,6 +255,7 @@ enum FantasmaCLI {
 
         Actions:
           +toggle-float    Summon or dismiss the floating terminal
+          +toggle-pin      Keep the float visible when focus is lost, or stop doing so
           +new-window      Open a new normal terminal window
           +settings        Open the Settings window
           +show-config     Print resolved configuration (diagnostics on stderr)
@@ -346,6 +348,15 @@ enum FantasmaCLI {
                         stderr: stderr
                     )
                 }
+            case "+toggle-pin":
+                if let extra = rest.first {
+                    return reportParseError(.unknownOption(extra), stderr: stderr)
+                }
+                return dispatchIPC(
+                    IPCRequest(action: .togglePin),
+                    send: send,
+                    stderr: stderr
+                )
             case "+settings":
                 if let extra = rest.first {
                     return reportParseError(.unknownOption(extra), stderr: stderr)

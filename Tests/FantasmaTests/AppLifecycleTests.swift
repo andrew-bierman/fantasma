@@ -1,3 +1,4 @@
+import AppKit
 import Dispatch
 import XCTest
 @testable import Fantasma
@@ -149,6 +150,7 @@ final class AppLifecycleTests: XCTestCase {
 
     func testStillRunningResponseOnlyInvitesRetriesThatAreSafe() {
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .toggleFloat).ok)
+        XCTAssertTrue(AppDelegate.stillRunningResponse(for: .togglePin).ok)
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .newWindow).ok)
         XCTAssertTrue(AppDelegate.stillRunningResponse(for: .openSettings).ok)
 
@@ -194,6 +196,57 @@ final class AppLifecycleTests: XCTestCase {
         ))
         XCTAssertFalse(AppDelegate.forwardSucceeded(.failure(.notRunning)))
         XCTAssertFalse(AppDelegate.forwardSucceeded(.failure(.unauthorized("signature"))))
+    }
+
+    // MARK: - Float pin
+
+    func testUnpinHidesOnlyAVisibleFloatWithoutTheKeyboard() {
+        for bits in 0..<16 {
+            let visible = bits & 1 != 0
+            let key = bits & 2 != 0
+            let active = bits & 4 != 0
+            let summoning = bits & 8 != 0
+            // Visible and settled, and not both key and active.
+            let expected = [0b0001, 0b0011, 0b0101].contains(bits)
+            XCTAssertEqual(
+                AppDelegate.shouldHideOnUnpin(
+                    floatVisible: visible,
+                    floatIsKey: key,
+                    appIsActive: active,
+                    isSummoning: summoning
+                ),
+                expected,
+                "visible=\(visible) key=\(key) active=\(active) summoning=\(summoning)"
+            )
+        }
+    }
+
+    func testTogglePinShortcutIsShiftCommandP() {
+        XCTAssertTrue(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.command, .shift]))
+        XCTAssertTrue(AppDelegate.isTogglePinShortcut(characters: "p", modifierFlags: [.command, .shift, .capsLock]))
+        XCTAssertTrue(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.command, .shift, .function]))
+
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "p", modifierFlags: .command))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.command, .capsLock]))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: .shift))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.control, .shift]))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.command, .shift, .option]))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "P", modifierFlags: [.command, .shift, .control]))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: "O", modifierFlags: [.command, .shift]))
+        XCTAssertFalse(AppDelegate.isTogglePinShortcut(characters: nil, modifierFlags: [.command, .shift]))
+    }
+
+    @MainActor
+    func testPinStartsFromTheLaunchOptionAndCanChange() {
+        XCTAssertFalse(AppDelegate().pinned)
+        let delegate = AppDelegate(pinned: true)
+        XCTAssertTrue(delegate.pinned)
+        delegate.togglePinFromMenu(nil)
+        XCTAssertFalse(delegate.pinned)
+        delegate.setFloatPinned(false)
+        XCTAssertFalse(delegate.pinned)
+        delegate.togglePinFromMenu(nil)
+        XCTAssertTrue(delegate.pinned)
     }
 
     // MARK: - Float shell exit

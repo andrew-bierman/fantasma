@@ -101,6 +101,10 @@ enum AppMenus {
             action: #selector(NSWindow.performMiniaturize(_:)),
             keyEquivalent: "m"
         ))
+        windowMenu.addItem(.separator())
+        let keepVisibleItem = pinItem(target: target, key: "p")
+        keepVisibleItem.keyEquivalentModifierMask = [.command, .shift]
+        windowMenu.addItem(keepVisibleItem)
 
         return mainMenu
     }
@@ -124,12 +128,20 @@ enum AppMenus {
         return item
     }
 
+    /// Checked while the float is pinned, see `validateMenuItem`.
+    private static func pinItem(target: AppDelegate, key: String) -> NSMenuItem {
+        let item = NSMenuItem(title: "Keep Float Visible", action: #selector(AppDelegate.togglePinFromMenu(_:)), keyEquivalent: key)
+        item.target = target
+        return item
+    }
+
     /// The menu-bar ghost's menu.
     static func status(target: AppDelegate) -> NSMenu {
         let menu = NSMenu()
         let toggleItem = NSMenuItem(title: "Show/Hide Float", action: #selector(AppDelegate.toggleFloatFromMenu(_:)), keyEquivalent: "")
         toggleItem.target = target
         menu.addItem(toggleItem)
+        menu.addItem(pinItem(target: target, key: ""))
         let newWindowItem = NSMenuItem(title: "New Tiled Window", action: #selector(AppDelegate.newWindowFromMenu(_:)), keyEquivalent: "")
         newWindowItem.target = target
         menu.addItem(newWindowItem)
@@ -160,6 +172,10 @@ extension AppDelegate: NSMenuItemValidation {
     ]
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(togglePinFromMenu(_:)) {
+            menuItem.state = pinned ? .on : .off
+            return true
+        }
         guard let action = menuItem.action, Self.terminalActions.contains(action) else { return true }
         return focusedSurface != nil
     }
