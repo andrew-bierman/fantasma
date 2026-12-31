@@ -3,7 +3,7 @@ import AppKit
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var window: OverlayWindow?
-    private var surface: TerminalSurface?
+    var surface: TerminalSurface?
     private weak var dragBar: OverlayDragBar?
     private var findBar: FindBarController?
     private var gate = SummonGate()
@@ -1420,7 +1420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window?.isKeyWindow == true ? surface : focusedNormalWindow?.surface
     }
 
-    private var focusedNormalWindow: NormalWindowController? {
+    var focusedNormalWindow: NormalWindowController? {
         normalWindows.first { $0.window.isKeyWindow }
     }
 
@@ -1593,7 +1593,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         toggleItem.target = self
         toggleItem.isEnabled = TileFloat.isEnabled(
-            hasFloatSurface: surface != nil,
+            hasFloatSurface: self.surface != nil,
             focusedIsNormal: focusedNormalWindow != nil
         )
         menu.addItem(toggleItem)
