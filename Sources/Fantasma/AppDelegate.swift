@@ -1137,6 +1137,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ])
 
         self.surface = surface
+        // A surface returning from a tiled window (Float Window) still
+        // carries the normal window's onShellExit / onSecondaryClick;
+        // restore the float's so a spontaneous shell death hides the
+        // float instead of closing a detached controller.
+        surface.onShellExit = { [weak self, weak surface] in
+            guard let surface else { return }
+            self?.floatShellExited(surface)
+        }
+        surface.onSecondaryClick = { [weak self] event in
+            guard let self, let surface = self.surface else { return false }
+            return self.showTerminalContextMenu(for: event, in: surface.terminalView)
+        }
         // When attaching into an already-key float (e.g. re-summon after
         // clear_on_open teardown or live reloadConfig rebuild), windowDidBecomeKey
         // already fired while surface was nil; activate now so OSC 7 updates

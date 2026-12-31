@@ -80,7 +80,13 @@ final class TerminalContextView: TerminalView {
     private var menuShown = false
 
     override func rightMouseDown(with event: NSEvent) {
-        if onSecondaryClick?(event) == true {
+        // A program that captured the mouse owns every click; Shift forces
+        // the menu even then. Uncaptured clicks open Fantasma's menu
+        // instead of reaching the engine (its selection Copy menu).
+        if TileFloat.shouldShowSecondaryMenu(
+            mouseCaptured: isMouseCaptured,
+            isShiftPressed: event.modifierFlags.contains(.shift)
+        ), onSecondaryClick?(event) == true {
             menuShown = true
             return
         }
@@ -97,6 +103,10 @@ final class TerminalContextView: TerminalView {
 
     override func otherMouseDown(with event: NSEvent) {
         if TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber),
+           TileFloat.shouldShowSecondaryMenu(
+               mouseCaptured: isMouseCaptured,
+               isShiftPressed: event.modifierFlags.contains(.shift)
+           ),
            onSecondaryClick?(event) == true {
             menuShown = true
             return
