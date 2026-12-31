@@ -114,7 +114,12 @@ final class TileFloatTests: XCTestCase {
         )
         XCTAssertTrue(controller.surface === surface)
         XCTAssertTrue(controller.window.contentView === surface.terminalView)
-        XCTAssertEqual(controller.window.frame.size, NSSize(width: 560, height: 360))
+        // The frame carries the title bar on top of the requested content size.
+        let expected = NSWindow.frameRect(
+            forContentRect: NSRect(origin: .zero, size: NSSize(width: 560, height: 360)),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable]
+        )
+        XCTAssertEqual(controller.window.frame.size, expected.size)
         // Detach (Float Window) returns the identical surface, un-torn-down.
         let detached = controller.detach()
         XCTAssertTrue(detached === surface)
