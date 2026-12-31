@@ -67,62 +67,150 @@ enum TileFloat {
             .subtracting([.function, .capsLock])
         return flags == [.command, .shift] && characters?.lowercased() == "t"
     }
+
+    /// Pairs mouse-down/drag/up events for one secondary-click button so a
+    /// menu never leaves a TUI with an unpaired press or swallowed release.
+    ///
+    /// Tracks whether the *most recent down event* was forwarded to the engine
+    /// rather than whether a menu was shown: `NSMenu.popUpContextMenu` consumes
+    /// the matching mouse-up inside its modal tracking loop, so a `menuShown`
+    /// flag would stay stuck `true` and swallow the next captured click's
+    /// release.
+    struct ButtonPairState {
+        private(set) var forwardedDown = false
+
+        /// Returns true when the down event should be forwarded to the engine.
+        mutating func handleDown(
+            mouseCaptured: Bool,
+            isShiftPressed: Bool,
+            showMenu: () -> Bool
+        ) -> Bool {
+            if TileFloat.shouldShowSecondaryMenu(
+                mouseCaptured: mouseCaptured,
+                isShiftPressed: isShiftPressed
+            ), showMenu() {
+                forwardedDown = false
+                return false
+            }
+            forwardedDown = true
+            return true
+        }
+
+        /// Returns true when a drag event should be forwarded to the engine.
+        func shouldForwardDrag() -> Bool {
+            forwardedDown
+        }
+
+        /// Returns true when the up event should be forwarded to the engine.
+        mutating func handleUp() -> Bool {
+            let forward = forwardedDown
+            forwardedDown = false
+            return forward
+        }
+    }
 }
 
 /// Intercepts secondary clicks (right-click, Ctrl-click) before the engine
 /// sees them, so Fantasma can offer its context menu. When the handler
-/// declines, the click passes through untouched — including the engine's
-/// selection Copy menu on `rightMouseUp`.
+/// declines or the program captured the mouse (without Shift), the entire
+/// down/drag/up sequence passes through untouched.
 final class TerminalContextView: TerminalView {
     /// Returns true when the click was consumed by a menu.
     var onSecondaryClick: ((NSEvent) -> Bool)?
 
-    private var menuShown = false
+    private var rightButton = TileFloat.ButtonPairState()
+    private var otherRightButton = TileFloat.ButtonPairState()
+    private var suppressingCtrlLeft = false
+    private var menuActive = false
 
-    override func rightMouseDown(with event: NSEvent) {
-        // A program that captured the mouse owns every click; Shift forces
-        // the menu even then. Uncaptured clicks open Fantasma's menu
-        // instead of reaching the engine (its selection Copy menu).
-        if TileFloat.shouldShowSecondaryMenu(
-            mouseCaptured: isMouseCaptured,
-            isShiftPressed: event.modifierFlags.contains(.shift)
-        ), onSecondaryClick?(event) == true {
-            menuShown = true
-            return
-        }
-        super.rightMouseDown(with: event)
+    private func invokeMenu(with event: NSEvent) -> Bool {
+        menuActive = true
+        defer { menuActive = false }
+        return onSecondaryClick?(event) == true
     }
 
-    override func rightMouseUp(with event: NSEvent) {
-        if menuShown {
-            menuShown = false
-            return
-        }
-        super.rightMouseUp(with: event)
-    }
-
-    override func otherMouseDown(with event: NSEvent) {
-        if TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber),
+    override func mouseDown(with event: NSEvent) {
+        suppressingCtrlLeft = false
+        if event.modifierFlags.contains(.control),
            TileFloat.shouldShowSecondaryMenu(
                mouseCaptured: isMouseCaptured,
                isShiftPressed: event.modifierFlags.contains(.shift)
            ),
-           onSecondaryClick?(event) == true {
-            menuShown = true
+           invokeMenu(with: event) {
+            suppressingCtrlLeft = true
             return
         }
-        super.otherMouseDown(with: event)
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if suppressingCtrlLeft { return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if suppressingCtrlLeft {
+            suppressingCtrlLeft = false
+            return
+        }
+        super.mouseUp(with: event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        if rightButton.handleDown(
+            mouseCaptured: isMouseCaptured,
+            isShiftPressed: event.modifierFlags.contains(.shift),
+            showMenu: { invokeMenu(with: event) }
+        ) {
+            super.rightMouseDown(with: event)
+        }
+    }
+
+    override func rightMouseDragged(with event: NSEvent) {
+        if rightButton.shouldForwardDrag() {
+            super.rightMouseDragged(with: event)
+        }
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        if rightButton.handleUp() {
+            super.rightMouseUp(with: event)
+        }
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        guard TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber) else {
+            super.otherMouseDown(with: event)
+            return
+        }
+        if otherRightButton.handleDown(
+            mouseCaptured: isMouseCaptured,
+            isShiftPressed: event.modifierFlags.contains(.shift),
+            showMenu: { invokeMenu(with: event) }
+        ) {
+            super.otherMouseDown(with: event)
+        }
+    }
+
+    override func otherMouseDragged(with event: NSEvent) {
+        if TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber),
+           !otherRightButton.shouldForwardDrag() {
+            return
+        }
+        super.otherMouseDragged(with: event)
     }
 
     override func otherMouseUp(with event: NSEvent) {
-        if TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber), menuShown {
-            menuShown = false
+        if TileFloat.isSecondaryOtherMouse(buttonNumber: event.buttonNumber) {
+            if otherRightButton.handleUp() {
+                super.otherMouseUp(with: event)
+            }
             return
         }
         super.otherMouseUp(with: event)
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        menuShown ? nil : super.menu(for: event)
+        menuActive ? nil : super.menu(for: event)
     }
 }

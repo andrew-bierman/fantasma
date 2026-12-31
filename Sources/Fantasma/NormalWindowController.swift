@@ -171,6 +171,7 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         closed = true
         stopTitlePolling()
         findBar.close()
+        if let sheet = window.attachedSheet { window.endSheet(sheet) }
         window.contentView = nil
         window.orderOut(nil)
         let detached = self

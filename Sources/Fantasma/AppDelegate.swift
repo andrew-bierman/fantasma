@@ -949,8 +949,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// and the secondary-click menu. Shared by fresh windows and Tile
     /// Float promotions.
     private func wireNormalController(_ controller: NormalWindowController) {
-        controller.surface.onSecondaryClick = { [weak self] event in
-            self?.showTerminalContextMenu(for: event, in: controller.surface.terminalView) ?? false
+        controller.surface.onSecondaryClick = { [weak self, weak controller] event in
+            guard let self, let controller else { return false }
+            return self.showTerminalContextMenu(for: event, in: controller.surface.terminalView)
         }
         controller.onClosed = { [weak self] finished in
             guard let self else { return }
@@ -965,8 +966,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.onDetached = { [weak self] detached in
             guard let self else { return }
             self.normalWindows.removeAll { $0 === detached }
-            // The surface moves into the float, so its cwd entry stays.
-            self.downgradeToAccessoryIfAppropriate()
+            // Do not downgrade to .accessory here: floatWindow() immediately
+            // shows the float, and flipping policy while active resigns active
+            // immediately (KTD3). hide() handles downgrading when the float closes.
         }
         normalWindows.append(controller)
     }
@@ -1507,6 +1509,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard let window else { return "No float window." }
         let frame = window.frame
+        let restoreFrame = preOneShotFrame
+        preOneShotFrame = nil
         summonGeneration &+= 1
         focusGeneration &+= 1
         cancelSummonTimers()
@@ -1514,6 +1518,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         findBar?.close()
         findBar = nil
         window.orderOut(nil)
+        if let restoreFrame {
+            window.setFrame(restoreFrame, display: false)
+        }
         window.contentView = nil
         self.surface = nil
         floatHasUnseenOutput = false
@@ -1540,6 +1547,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let controller = focusedNormalWindow else {
             return "No tiled window is focused. Focus a tiled window first."
         }
+        guard let window else { return "No float window." }
         if let surface {
             let sample = surface.sampleForeground()
             if let refusal = TileFloat.floatWindowRefusal(
@@ -1551,7 +1559,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             releaseFloatSurface()
         }
-        guard let window else { return "No float window." }
         let moving = controller.detach()
         mountFloatSurface(moving, to: window, frame: NSRect(origin: .zero, size: window.frame.size))
         show()
@@ -1588,8 +1595,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// selection-only menu (and its right-click-to-engine behaviour when
     /// the mouse is not captured); the toggle item follows the focus.
     func showTerminalContextMenu(for event: NSEvent, in view: NSView) -> Bool {
-        guard let surface = focusedSurface ?? self.surface else { return false }
-        _ = surface
+        guard focusedSurface != nil || self.surface != nil else { return false }
+        let targetKind: TileFloat.FocusKind
+        if view.window === self.window {
+            targetKind = .float
+        } else if normalWindows.contains(where: { $0.window === view.window }) {
+            targetKind = .normal
+        } else {
+            targetKind = focusedTileFloatKind
+        }
         let menu = NSMenu()
         let copyItem = NSMenuItem(title: "Copy", action: Selector(("copy:")), keyEquivalent: "")
         copyItem.target = view
@@ -1599,7 +1613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(pasteItem)
         menu.addItem(.separator())
         let toggleItem = NSMenuItem(
-            title: TileFloat.menuTitle(for: focusedTileFloatKind),
+            title: TileFloat.menuTitle(for: targetKind),
             action: #selector(toggleTileFloatFromMenu(_:)),
             keyEquivalent: ""
         )

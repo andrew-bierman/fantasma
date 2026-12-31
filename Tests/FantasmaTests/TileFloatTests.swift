@@ -126,4 +126,80 @@ final class TileFloatTests: XCTestCase {
         XCTAssertFalse(surface.isTearingDown)
         XCTAssertFalse(surface.shellHasExited)
     }
+
+    func testButtonPairStateNeverStallsAfterMenuEatsMouseUp() {
+        var state = TileFloat.ButtonPairState()
+        var menuCalls = 0
+
+        // Uncaptured right-click opens menu; AppKit consumes the matching mouseUp
+        // inside popUpContextMenu, so handleUp() never runs.
+        XCTAssertFalse(state.handleDown(mouseCaptured: false, isShiftPressed: false) {
+            menuCalls += 1
+            return true
+        })
+        XCTAssertEqual(menuCalls, 1)
+        XCTAssertFalse(state.shouldForwardDrag())
+
+        // Next right-click happens with mouse captured: down, drag and up must
+        // ALL reach the TUI so it never sees an unpaired press.
+        XCTAssertTrue(state.handleDown(mouseCaptured: true, isShiftPressed: false) {
+            menuCalls += 1
+            return true
+        })
+        XCTAssertEqual(menuCalls, 1)
+        XCTAssertTrue(state.shouldForwardDrag())
+        XCTAssertTrue(state.handleUp())
+        XCTAssertFalse(state.shouldForwardDrag())
+    }
+
+    func testButtonPairStateSuppressesDragAndUpForConsumedClick() {
+        var state = TileFloat.ButtonPairState()
+
+        // Shift+right-click while captured still opens the menu.
+        XCTAssertFalse(state.handleDown(mouseCaptured: true, isShiftPressed: true) { true })
+        XCTAssertFalse(state.shouldForwardDrag())
+        XCTAssertFalse(state.handleUp())
+
+        // Declining the menu forwards the full down/drag/up sequence.
+        XCTAssertTrue(state.handleDown(mouseCaptured: false, isShiftPressed: false) { false })
+        XCTAssertTrue(state.shouldForwardDrag())
+        XCTAssertTrue(state.handleUp())
+
+        // A stray up without a forwarded down is suppressed.
+        XCTAssertFalse(state.handleUp())
+    }
+
+    func testTeardownClearsSecondaryClickClosure() {
+        let surface = TerminalSurface(
+            frame: NSRect(origin: .zero, size: NSSize(width: 400, height: 240)),
+            config: FantasmaConfig()
+        )
+        surface.onSecondaryClick = { _ in true }
+        XCTAssertNotNil(surface.onSecondaryClick)
+        surface.teardown()
+        XCTAssertNil(surface.onSecondaryClick)
+    }
+
+    func testDetachEndsAttachedSheet() {
+        let surface = TerminalSurface(
+            frame: NSRect(origin: .zero, size: NSSize(width: 400, height: 240)),
+            config: FantasmaConfig()
+        )
+        let controller = NormalWindowController(
+            config: FantasmaConfig(),
+            surface: surface,
+            frame: NSRect(origin: .zero, size: NSSize(width: 400, height: 240))
+        )
+        let sheet = NSWindow(
+            contentRect: NSRect(origin: .zero, size: NSSize(width: 200, height: 100)),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        controller.window.beginSheet(sheet)
+        XCTAssertTrue(controller.window.attachedSheet === sheet)
+
+        _ = controller.detach()
+        XCTAssertNil(controller.window.attachedSheet)
+    }
 }

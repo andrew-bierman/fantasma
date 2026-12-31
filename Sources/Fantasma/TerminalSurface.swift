@@ -183,6 +183,7 @@ final class TerminalSurface: NSObject {
         onShellExit = nil
         onWorkingDirectoryChange = nil
         onCommandFinished = nil
+        onSecondaryClick = nil
         if showingLinkCursor {
             NSCursor.arrow.set()
             showingLinkCursor = false
