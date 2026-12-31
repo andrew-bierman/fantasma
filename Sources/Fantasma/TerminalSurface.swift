@@ -173,7 +173,7 @@ final class TerminalSurface: NSObject {
     /// The app's effective interface appearance maps to the ThemePair side.
     /// Increased-contrast variants resolve to their base appearance.
     static func systemPrefersDarkAppearance() -> Bool {
-        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
     func teardown() {
