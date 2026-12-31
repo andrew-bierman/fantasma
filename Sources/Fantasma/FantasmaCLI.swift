@@ -39,6 +39,8 @@ enum FantasmaCLI {
         "+new-window",
         "+toggle-float",
         "+toggle-pin",
+        "+tile-float",
+        "+float-window",
         "+settings",
         "+show-config",
         "+list-themes",
@@ -256,6 +258,8 @@ enum FantasmaCLI {
         Actions:
           +toggle-float    Summon or dismiss the floating terminal
           +toggle-pin      Keep the float visible when focus is lost, or stop doing so
+          +tile-float      Move the float's session into a normal tiled window (same shell)
+          +float-window    Move the focused tiled window's session back into the float (same shell)
           +new-window      Open a new normal terminal window
           +settings        Open the Settings window
           +show-config     Print resolved configuration (diagnostics on stderr)
@@ -354,6 +358,24 @@ enum FantasmaCLI {
                 }
                 return dispatchIPC(
                     IPCRequest(action: .togglePin),
+                    send: send,
+                    stderr: stderr
+                )
+            case "+tile-float":
+                if let extra = rest.first {
+                    return reportParseError(.unknownOption(extra), stderr: stderr)
+                }
+                return dispatchIPC(
+                    IPCRequest(action: .tileFloat),
+                    send: send,
+                    stderr: stderr
+                )
+            case "+float-window":
+                if let extra = rest.first {
+                    return reportParseError(.unknownOption(extra), stderr: stderr)
+                }
+                return dispatchIPC(
+                    IPCRequest(action: .floatWindow),
                     send: send,
                     stderr: stderr
                 )

@@ -26,6 +26,7 @@ Apple silicon, macOS 14+.
 - `fantasma +toggle-float` or your `hotkey` summons the float. Click away, ⌘W or summon again to hide it. It remembers size and position.
 - ⇧⌘P, **Keep Float Visible** in the Window or menu-bar menu, or `fantasma +toggle-pin` keeps the float up when you click away. Do it again to undo.
 - `fantasma +new-window` or ⌘N opens a tiled window.
+- Right-click (or Ctrl-click) in a terminal opens Copy / Paste and **Tile Float**; ⌘⇧T does the same. Tile Float moves the float's live session — same shell, scrollback, cwd and zoom — into a normal tiled window, and ⌘⇧T again (or **Float Window**) moves a focused tiled window back into the float. `fantasma +tile-float` / `+float-window` do it from the CLI. A program that captured the mouse keeps right-clicks; ⇧+right-click always opens the menu.
 - ⌘F find · ⌘= / ⌘- / ⌘0 zoom · ⌘K clear · ⌘↑ / ⌘↓ previous and next prompt (also in the **View** and **Shell** menus) · ⌘, settings.
 - A command you leave running keeps going when the float hides, and Fantasma tells you when a long one ends.
 - The menu-bar ghost opens Settings, toggles the float and checks for updates.

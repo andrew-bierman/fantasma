@@ -69,6 +69,8 @@ the request. Unknown options or invalid flag values exit `2`.
 | `+toggle-float` | Summon or dismiss the floating terminal (accepts one-shot frame flags below) |
 | `+toggle-pin` | Keep the float visible when focus is lost, or stop doing so, in the running instance |
 | `+new-window` / `--new-window` | Open a new tiled window (accepts `--command` / `-e`) |
+| `+tile-float` | Move the float's live session into a normal tiled window (same shell, scrollback, cwd, zoom); exits `1` with a message when there is no float session |
+| `+float-window` | Move the focused tiled window's session back into the float (same shell); exits `1` when no tiled window is focused or the float is busy running a command |
 | `+settings` | Open the Settings window in the running instance |
 | `+reload-config` | Reload `fantasma.conf` in the running instance |
 | `+show-config` | Print resolved configuration (`stdout`) and diagnostics (`stderr`); exits `1` if `fantasma.conf` is unreadable |

@@ -35,6 +35,10 @@ final class TerminalSurface: NSObject {
     var onWorkingDirectoryChange: ((String) -> Void)?
     /// Exit code (nil when unknown) and run time in seconds.
     var onCommandFinished: ((Int?, Double) -> Void)?
+    /// Secondary (right / Ctrl) click, before the engine sees it. Returning
+    /// true consumes the click (a context menu was shown); false passes it
+    /// through untouched, including the engine's selection Copy menu.
+    var onSecondaryClick: ((NSEvent) -> Bool)?
 
     /// The `link_url` gate, captured at surface creation like the other
     /// engine-side settings: false keeps links rendered (that lives in the
@@ -90,7 +94,7 @@ final class TerminalSurface: NSObject {
                 }
             }
         )
-        terminalView = TerminalView(frame: frame)
+        terminalView = TerminalContextView(frame: frame)
         fontZoom = FontZoom(defaultFontSize: config.fontSize)
         allowsLinkOpen = config.linkUrl
         activity = ForegroundActivity(
@@ -99,6 +103,11 @@ final class TerminalSurface: NSObject {
         )
         super.init()
 
+        if let contextView = terminalView as? TerminalContextView {
+            contextView.onSecondaryClick = { [weak self] event in
+                self?.onSecondaryClick?(event) ?? false
+            }
+        }
         terminalView.delegate = self
         terminalView.configuration = TerminalSurfaceOptions(
             backend: .exec,
@@ -164,7 +173,7 @@ final class TerminalSurface: NSObject {
     /// The app's effective interface appearance maps to the ThemePair side.
     /// Increased-contrast variants resolve to their base appearance.
     static func systemPrefersDarkAppearance() -> Bool {
-        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        NSApp?.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
     func teardown() {
@@ -174,6 +183,7 @@ final class TerminalSurface: NSObject {
         onShellExit = nil
         onWorkingDirectoryChange = nil
         onCommandFinished = nil
+        onSecondaryClick = nil
         if showingLinkCursor {
             NSCursor.arrow.set()
             showingLinkCursor = false

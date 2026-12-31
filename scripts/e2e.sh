@@ -86,6 +86,8 @@ verify_bundle_and_cli() {
   help_out="$("$BIN_PATH" --help)"
   grep -q "+toggle-float" <<< "$help_out" || say_fail "--help missing +toggle-float"
   grep -q "+new-window" <<< "$help_out" || say_fail "--help missing +new-window"
+  grep -q "+tile-float" <<< "$help_out" || say_fail "--help missing +tile-float"
+  grep -q "+float-window" <<< "$help_out" || say_fail "--help missing +float-window"
 
   version_out="$("$BIN_PATH" +version)"
   [[ "$version_out" == "fantasma $expected_version" ]] || \

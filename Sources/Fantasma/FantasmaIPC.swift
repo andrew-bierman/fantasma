@@ -9,6 +9,8 @@ enum IPCAction: String, Codable, Equatable, Sendable {
     case togglePin = "toggle-pin"
     case openSettings = "open-settings"
     case reloadConfig = "reload-config"
+    case tileFloat = "tile-float"
+    case floatWindow = "float-window"
 }
 
 struct IPCFrameOverride: Codable, Equatable, Sendable {
@@ -93,7 +95,7 @@ struct IPCRequest: Codable, Equatable, Sendable {
                     return .failure(.invalidRequest("Frame override must specify at least one field."))
                 }
             }
-        case .togglePin, .openSettings, .reloadConfig:
+        case .togglePin, .openSettings, .reloadConfig, .tileFloat, .floatWindow:
             guard command == nil, frame == nil else {
                 return .failure(.invalidRequest("Action \(action.rawValue) does not accept extra fields."))
             }
