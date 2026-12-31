@@ -3,6 +3,10 @@ import AppKit
 /// One normal, titled terminal window (R19): standard level, yabai tiles
 /// it like any app (KTD17), hosts its own shell. Closing the window —
 /// button, Cmd+W, or the shell exiting — ends that window's shell only.
+///
+/// A window may also adopt an existing surface (Tile Float): the same
+/// `TerminalSurface`, shell, scrollback, cwd, font zoom and theme move
+/// into a fresh normal window without a rebuild.
 @MainActor
 final class NormalWindowController: NSObject, NSWindowDelegate {
     static let defaultSize = NSSize(width: 900, height: 600)
@@ -17,13 +21,43 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
     private var titlePollTimer: Timer?
     private var closed = false
     var onClosed: ((NormalWindowController) -> Void)?
+    /// Fired by `detach()` instead of `onClosed`: the surface survives
+    /// (it moves back into the float), so its cwd entry must stay.
+    var onDetached: ((NormalWindowController) -> Void)?
 
     /// `workingDirectory` seeds the surface's shell with a starting
     /// directory (nil spawns at home) — new windows open where the most
     /// recently active surface last was.
     init(config: FantasmaConfig, workingDirectory: String? = nil, commandOverride: String? = nil) {
-        window = NSWindow(
-            contentRect: NSRect(origin: .zero, size: NormalWindowController.defaultSize),
+        window = Self.makeWindow(
+            config: config,
+            frame: NSRect(origin: .zero, size: NormalWindowController.defaultSize)
+        )
+        surface = TerminalSurface(
+            frame: NSRect(origin: .zero, size: NormalWindowController.defaultSize),
+            config: config,
+            workingDirectory: workingDirectory,
+            commandOverride: commandOverride
+        )
+        findBar = FindBarController(surface: surface)
+        super.init()
+        setupWindow()
+    }
+
+    /// Adopts an existing surface (Tile Float) at `frame` instead of
+    /// spawning a new shell. The surface object is untouched: same PID,
+    /// scrollback, cwd, font zoom and theme.
+    init(config: FantasmaConfig, surface: TerminalSurface, frame: NSRect) {
+        window = Self.makeWindow(config: config, frame: frame)
+        self.surface = surface
+        findBar = FindBarController(surface: surface)
+        super.init()
+        setupWindow()
+    }
+
+    private static func makeWindow(config: FantasmaConfig, frame: NSRect) -> NSWindow {
+        let window = NSWindow(
+            contentRect: frame,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
@@ -41,15 +75,10 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
             window.standardWindowButton(.miniaturizeButton)?.isHidden = true
             window.standardWindowButton(.zoomButton)?.isHidden = true
         }
-        surface = TerminalSurface(
-            frame: NSRect(origin: .zero, size: NormalWindowController.defaultSize),
-            config: config,
-            workingDirectory: workingDirectory,
-            commandOverride: commandOverride
-        )
-        findBar = FindBarController(surface: surface)
-        super.init()
+        return window
+    }
 
+    private func setupWindow() {
         surface.onShellExit = { [weak self] in
             self?.close()
         }
@@ -60,11 +89,21 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
-        // A normal window is a full app citizen: the regular policy brings
-        // the menu bar (Fantasma -> Settings…, Cmd+,) while it is focused.
+        show(at: nil)
+    }
+
+    /// Shows the window, optionally at `frame` (Tile Float starts from the
+    /// float's frame instead of jumping to center). The activation policy
+    /// is set to `.regular` BEFORE ordering front so tiling window
+    /// managers see a normal window from the first frame.
+    func show(at frame: NSRect?) {
+        if let frame {
+            window.setFrame(frame, display: false)
+        } else {
+            window.center()
+        }
         NSApp.setActivationPolicy(.regular)
         surface.fitToSize()
-        window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         surface.focus()
@@ -122,6 +161,21 @@ final class NormalWindowController: NSObject, NSWindowDelegate {
         window.orderOut(nil)
         let finished = self
         onClosed?(finished)
+    }
+
+    /// Moves the surface back into the float (Float Window): the window
+    /// goes away but the surface — shell, scrollback, cwd, zoom, theme —
+    /// survives. Returns the surface for the float to mount.
+    func detach() -> TerminalSurface {
+        guard !closed else { return surface }
+        closed = true
+        stopTitlePolling()
+        findBar.close()
+        window.contentView = nil
+        window.orderOut(nil)
+        let detached = self
+        onDetached?(detached)
+        return surface
     }
 
     func windowWillClose(_ notification: Notification) {

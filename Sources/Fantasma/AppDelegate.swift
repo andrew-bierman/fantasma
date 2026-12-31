@@ -156,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// not retry them; a reload is safe to repeat and its outcome is unknown.
     nonisolated static func stillRunningResponse(for action: IPCAction) -> IPCResponse {
         switch action {
-        case .newWindow, .toggleFloat, .togglePin, .openSettings:
+        case .newWindow, .toggleFloat, .togglePin, .openSettings, .tileFloat, .floatWindow:
             return IPCResponse(ok: true)
         case .reloadConfig:
             return IPCResponse(
@@ -364,6 +364,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if Self.isTogglePinShortcut(characters: characters, modifierFlags: event.modifierFlags) {
                 // A held key must not flip the pin back and forth.
                 if !event.isARepeat { self.togglePinFromMenu(nil) }
+                return nil
+            }
+
+            if TileFloat.isTileFloatShortcut(characters: characters, modifierFlags: event.modifierFlags) {
+                if !event.isARepeat { self.toggleTileFloatFromMenu(nil) }
                 return nil
             }
 
@@ -812,7 +817,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .reloadConfig:
             let failure = reloadConfig()
             return IPCResponse(ok: failure == nil, error: failure)
+        case .tileFloat:
+            return tileFloatResponse()
+        case .floatWindow:
+            return floatWindowResponse()
         }
+    }
+
+    /// Tile Float / Float Window over IPC: `ok` on success, the refusal
+    /// reason as `error` otherwise (no float session, busy float, …).
+    private func tileFloatResponse() -> IPCResponse {
+        if let error = tileFloat() {
+            return IPCResponse(ok: false, error: error)
+        }
+        return IPCResponse(ok: true)
+    }
+
+    private func floatWindowResponse() -> IPCResponse {
+        if let error = floatWindow() {
+            return IPCResponse(ok: false, error: error)
+        }
+        return IPCResponse(ok: true)
     }
 
     /// System appearance flipped: apply the pair's matching side to every
@@ -914,8 +939,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
         trackWorkingDirectory(of: controller.surface)
         trackFinishedCommands(of: controller.surface)
+        wireNormalController(controller)
         // The shell can report its directory before the window becomes key.
         cwdTracker.activate(ObjectIdentifier(controller.surface))
+        controller.show()
+    }
+
+    /// Registers a normal window with the app: close/detach bookkeeping
+    /// and the secondary-click menu. Shared by fresh windows and Tile
+    /// Float promotions.
+    private func wireNormalController(_ controller: NormalWindowController) {
+        controller.surface.onSecondaryClick = { [weak self] event in
+            self?.showTerminalContextMenu(for: event, in: controller.surface.terminalView) ?? false
+        }
         controller.onClosed = { [weak self] finished in
             guard let self else { return }
             self.normalWindows.removeAll { $0 === finished }
@@ -926,8 +962,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // accessory only when neither the float nor Settings is visible.
             self.downgradeToAccessoryIfAppropriate()
         }
+        controller.onDetached = { [weak self] detached in
+            guard let self else { return }
+            self.normalWindows.removeAll { $0 === detached }
+            // The surface moves into the float, so its cwd entry stays.
+            self.downgradeToAccessoryIfAppropriate()
+        }
         normalWindows.append(controller)
-        controller.show()
     }
 
     @objc private func windowDidBecomeKey(_ notification: Notification) {
@@ -1017,9 +1058,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Surface lifecycle
 
-    private func attachSurface(to window: NSWindow, frame: NSRect) {
+    /// Creates a fresh float surface and wires its callbacks. The view is
+    /// not mounted yet — `mountFloatSurface` puts it in the float window.
+    private func makeFloatSurface() -> TerminalSurface {
         let surface = TerminalSurface(
-            frame: frame,
+            frame: NSRect(origin: .zero, size: window?.frame.size ?? OverlayGeometry.defaultSize),
             config: config,
             // Summon continuity: spawn where the most recently active
             // surface last was (its last OSC 7 report), else home.
@@ -1032,7 +1075,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let surface else { return }
             self?.floatShellExited(surface)
         }
+        surface.onSecondaryClick = { [weak self] event in
+            guard let self, let surface = self.surface else { return false }
+            return self.showTerminalContextMenu(for: event, in: surface.terminalView)
+        }
+        return surface
+    }
 
+    private func attachSurface(to window: NSWindow, frame: NSRect) {
+        mountFloatSurface(makeFloatSurface(), to: window, frame: frame)
+    }
+
+    /// Mounts an existing surface into the float window: rounded container,
+    /// drag bar, edge resizer and a fresh find bar. Reparenting the
+    /// terminal view does not rebuild the Ghostty surface (verified in
+    /// libghostty-spm: `viewDidMoveToWindow` only synchronizes metrics
+    /// when a surface already exists), so the shell, scrollback, cwd,
+    /// font zoom and theme all survive the move.
+    private func mountFloatSurface(_ surface: TerminalSurface, to window: NSWindow, frame: NSRect) {
         // The terminal view renders into its own Metal layer, which does not
         // inherit corner clipping; a plain container owns the rounded mask.
         let container = NSView(frame: frame)
@@ -1420,6 +1480,125 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 isRetry: true
             )
         }
+    }
+
+    // MARK: - Tile Float / Float Window
+
+    /// Moves the float's live surface into a fresh normal window at the
+    /// float's frame. The float window is left empty and hidden; the
+    /// next summon creates a fresh float shell. The float's saved frame
+    /// is not persisted here — the frame did not change.
+    /// Returns nil on success, or a refusal message.
+    func tileFloat() -> String? {
+        guard let surface else {
+            return "No float session to tile. Summon the float first."
+        }
+        guard let window else { return "No float window." }
+        let frame = window.frame
+        summonGeneration &+= 1
+        focusGeneration &+= 1
+        cancelSummonTimers()
+        gate.hid()
+        findBar?.close()
+        findBar = nil
+        window.orderOut(nil)
+        window.contentView = nil
+        self.surface = nil
+        floatHasUnseenOutput = false
+        floatHasFinishedCommand = false
+        let clamped = OverlayGeometry.clampedFrame(
+            frame,
+            visibleFrames: NSScreen.screens.map(\.visibleFrame),
+            preferredVisibleFrame: NSScreen.main?.visibleFrame ?? frame
+        )
+        let controller = NormalWindowController(config: config, surface: surface, frame: clamped)
+        trackWorkingDirectory(of: surface)
+        trackFinishedCommands(of: surface)
+        wireNormalController(controller)
+        cwdTracker.activate(ObjectIdentifier(surface))
+        controller.show(at: clamped)
+        return nil
+    }
+
+    /// Moves the focused normal window's surface back into the float.
+    /// Refuses while the float holds a session with a running command;
+    /// an idle float shell is released first. Returns nil on success,
+    /// or a refusal message.
+    func floatWindow() -> String? {
+        guard let controller = focusedNormalWindow else {
+            return "No tiled window is focused. Focus a tiled window first."
+        }
+        if let surface {
+            let sample = surface.sampleForeground()
+            if let refusal = TileFloat.floatWindowRefusal(
+                hasFloatSurface: true,
+                isRunningCommand: sample.isRunningCommand,
+                foregroundName: sample.name
+            ) {
+                return refusal
+            }
+            releaseFloatSurface()
+        }
+        guard let window else { return "No float window." }
+        let moving = controller.detach()
+        mountFloatSurface(moving, to: window, frame: NSRect(origin: .zero, size: window.frame.size))
+        show()
+        return nil
+    }
+
+    /// The ⌘⇧T / menu / context-menu toggle: float → tiled, tiled → float.
+    func toggleTileFloat() -> String? {
+        switch TileFloat.direction(for: focusedTileFloatKind) {
+        case .tileFloat: return tileFloat()
+        case .floatWindow: return floatWindow()
+        case nil: return "No terminal window is focused."
+        }
+    }
+
+    var focusedTileFloatKind: TileFloat.FocusKind {
+        if window?.isKeyWindow == true { return .float }
+        if focusedNormalWindow != nil { return .normal }
+        return .none
+    }
+
+    @objc func toggleTileFloatFromMenu(_ sender: Any?) {
+        if let error = toggleTileFloat() {
+            let alert = NSAlert()
+            alert.messageText = "Couldn’t move the terminal"
+            alert.informativeText = error
+            alert.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+        }
+    }
+
+    /// Right / Ctrl-click menu. Copy and Paste replace the engine's
+    /// selection-only menu (and its right-click-to-engine behaviour when
+    /// the mouse is not captured); the toggle item follows the focus.
+    func showTerminalContextMenu(for event: NSEvent, in view: NSView) -> Bool {
+        guard let surface = focusedSurface ?? self.surface else { return false }
+        _ = surface
+        let menu = NSMenu()
+        let copyItem = NSMenuItem(title: "Copy", action: Selector(("copy:")), keyEquivalent: "")
+        copyItem.target = view
+        menu.addItem(copyItem)
+        let pasteItem = NSMenuItem(title: "Paste", action: Selector(("paste:")), keyEquivalent: "")
+        pasteItem.target = view
+        menu.addItem(pasteItem)
+        menu.addItem(.separator())
+        let toggleItem = NSMenuItem(
+            title: TileFloat.menuTitle(for: focusedTileFloatKind),
+            action: #selector(toggleTileFloatFromMenu(_:)),
+            keyEquivalent: ""
+        )
+        toggleItem.target = self
+        toggleItem.isEnabled = TileFloat.isEnabled(
+            hasFloatSurface: surface != nil,
+            focusedIsNormal: focusedNormalWindow != nil
+        )
+        menu.addItem(toggleItem)
+        NSMenu.popUpContextMenu(menu, with: event, for: view)
+        return true
     }
 
     private func hide() {

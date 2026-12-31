@@ -96,6 +96,10 @@ enum AppMenus {
             action: #selector(NSWindow.performClose(_:)),
             keyEquivalent: "w"
         ))
+        let tileFloatItem = NSMenuItem(title: "Tile Float", action: #selector(AppDelegate.toggleTileFloatFromMenu(_:)), keyEquivalent: "t")
+        tileFloatItem.target = target
+        tileFloatItem.keyEquivalentModifierMask = [.command, .shift]
+        windowMenu.addItem(tileFloatItem)
         windowMenu.addItem(NSMenuItem(
             title: "Minimize",
             action: #selector(NSWindow.performMiniaturize(_:)),
@@ -145,6 +149,9 @@ enum AppMenus {
         let newWindowItem = NSMenuItem(title: "New Tiled Window", action: #selector(AppDelegate.newWindowFromMenu(_:)), keyEquivalent: "")
         newWindowItem.target = target
         menu.addItem(newWindowItem)
+        let tileFloatItem = NSMenuItem(title: "Tile Float", action: #selector(AppDelegate.toggleTileFloatFromMenu(_:)), keyEquivalent: "")
+        tileFloatItem.target = target
+        menu.addItem(tileFloatItem)
         menu.addItem(.separator())
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(AppDelegate.openSettings(_:)), keyEquivalent: "")
         settingsItem.target = target
@@ -172,6 +179,10 @@ extension AppDelegate: NSMenuItemValidation {
     ]
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(toggleTileFloatFromMenu(_:)) {
+            menuItem.title = TileFloat.menuTitle(for: focusedTileFloatKind)
+            return TileFloat.isEnabled(hasFloatSurface: surface != nil, focusedIsNormal: focusedNormalWindow != nil)
+        }
         if menuItem.action == #selector(togglePinFromMenu(_:)) {
             menuItem.state = pinned ? .on : .off
             return true
